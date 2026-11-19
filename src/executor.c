@@ -113,6 +113,26 @@ static int execute_pipeline(Node *node)
     return last_status;
 }
 
+static int execute_subshell(Node *node){
+    SubshellData *data = &node->soderzhimoe.subshell;
+    fflush(stdout); // привычка перед каждым fork
+    pid_t pid = fork();
+
+    if (pid == 0) { // РЕБЕНОК. целиком изолированная копия шелла для всего, что в скобках
+        for (size_t i = 0; i < data->count; ++i) { // редиректы, стоящие после скобок
+            int r = apply_redirection(&data->peren[i]);
+            if (r == -1) _exit(1);
+        }
+        int status = execute(data->body); // body это NODE_LIST. разбирается само что внутри скобок
+        exit(status); 
+    }
+
+    int status; // родитель ждет
+    waitpid(pid, &status, 0);
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return 1;
+}
+
 int execute(Node *node){
     if(node->type == NODE_SIMPLE) return execute_simple(node);
     if(node->type == NODE_AND_OR) return execute_and_or(node);
