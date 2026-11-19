@@ -15,12 +15,32 @@ static int status_to_code(int status){ // переводит статус из w
     return 1; //на всякий случай
 }
 
-static int execute_simple(Node *node){// форкает и запускает одну внешнюю команду
+static int run_builtin(Node *node, BuiltinFunc fn, char **words, int last_status){ // применяет редиректы к builtin без форка, потом возвращает fd назад
+    int saved_in = dup(0); //запасная копия fd 0 куда бы он сейчас ни указывал
+    int saved_out = dup(1); //запасная копия fd 1
+
+    int ok = 1;
+    for (size_t i = 0; i < node->soderzhimoe.simple.count; ++i) { // применяем редиректы как для внешней команды
+        if (apply_redirection(&node->soderzhimoe.simple.peren[i]) == -1) { ok = 0; break; } // файл не открылся - дальше не продолжаем
+    }
+
+    int result = ok ? fn(words, last_status) : 1; // тз: ошибка открытия файла отменяет команду, код возврата 1
+
+    fflush(stdout); // builtin мог напечатать через printf, это лежит в буфере. сбрасываем ДО восстановления fd, иначе текст уйдет не туда
+    dup2(saved_in, 0); // возвращаем старый fd 0 на место
+    dup2(saved_out, 1); // возвращаем старый fd 1 на место
+    close(saved_in); // запасные копии больше не нужны
+    close(saved_out);
+
+    return result;
+}
+
+static int execute_simple(Node *node, int last_status){// форкает и запускает одну внешнюю команду
     char **words = node->soderzhimoe.simple.words;
 
     BuiltinFunc fn = builtin_lookup(words[0]); //проверка на особенное слово
     if (fn != NULL) {
-        return fn(words);
+        return run_builtin(node, fn, words, last_status); // builtin без форка, но с редиректами
     }
 
     pid_t pid = fork(); // разделили код на два процесса
@@ -43,32 +63,32 @@ static int execute_simple(Node *node){// форкает и запускает о
     return status_to_code(status); // статус по правилам ТЗ. обычный код или 128+сигнал
 }
 
-static int execute_and_or(Node *node){ // для энд ор
+static int execute_and_or(Node *node, int last_status){ // для энд ор
     AndOrData *data = &node->soderzhimoe.and_or;
-    int status = execute(data->items[0]);
+    int status = execute(data->items[0], last_status); // первая получает статус, который был до всего and_or
     for(size_t i = 1; i < data->count; ++i){
         TokenType op = data->oper[i - 1];
         if (op == TOKEN_AND_AND && status != 0) continue; // если оператор ИИ и прошлая команда выполнилась - продолжим
         if (op == TOKEN_OR_OR && status == 0) continue; // если оператор ИЛИИЛИ и прошлая команда не выполнилась - продолжим
-        status = execute(data->items[i]); // если все прошло - то обновляем статус с результатом следующей выполненной команды
+        status = execute(data->items[i], status); // если все прошло - то обновляем статус с результатом следующей выполненной команды
     }
     return status; // в конце вернем результат последней выполненной команды
 }
 
-static int execute_list(Node *node){
+static int execute_list(Node *node, int last_status){
     ListData *data = &node->soderzhimoe.list;
-    int status = 0;
+    int status = last_status; // первая команда списка получает статус, который был до всего списка
     for(size_t i = 0; i < data->count; ++i){
-        status = execute(data->items[i]); // команды выполняются одна за другой
+        status = execute(data->items[i], status); // команды выполняются одна за другой
         if (i + 1 < data->count && data->razdelit[i] == '&') fprintf(stderr, "mysh:(&) пока не умеем выполнять\n"); // ПОЗЖЕ НАПИСАТЬ ДЛЯ АМПЕРСАНТА ВЫПОЛНЕНИЕ ФОНОМ
     }
     return status;
 }
 
-static int execute_pipeline(Node *node)
+static int execute_pipeline(Node *node, int last_status)
 {
     PipelineData *data = &node->soderzhimoe.pipeline;
-    if (data->count == 1) return execute(data->items[0]);// нет ни одного пайпа это просто одна команда, незачем возиться с трубами
+    if (data->count == 1) return execute(data->items[0], last_status);// нет ни одного пайпа это просто одна команда, незачем возиться с трубами
     pid_t *pids = malloc(data->count * sizeof(pid_t)); // тут запомним всех детей, чтобы потом подождать каждого
     int prev_read = -1; // труба от предыдущей команды, из которой читает текущая. -1 = я первый
 
@@ -92,7 +112,7 @@ static int execute_pipeline(Node *node)
                 close(fds[1]);
             }
 
-            int status = execute(data->items[i]); // просто рекурсивно выполняем этот узел как обычно
+            int status = execute(data->items[i], last_status); // просто рекурсивно выполняем этот узел как обычно
             exit(status);
         }
 
@@ -108,20 +128,20 @@ static int execute_pipeline(Node *node)
     }
 
     // ЦИКЛ ЗАКОНЧИЛСЯ
-    int last_status = 0;
+    int final_status = 0; // код возврата последней команды. last_status занято параметром поэтому назвал иначе
     for (size_t i = 0; i < data->count; i++) {
         int status;
         waitpid(pids[i], &status, 0);
         if (i == data->count - 1) { // код возврата конвейера это код возврата последней команды
-            last_status = status_to_code(status);
+            final_status = status_to_code(status);
         }
     }
 
     free(pids);
-    return last_status;
+    return final_status;
 }
 
-static int execute_subshell(Node *node){
+static int execute_subshell(Node *node, int last_status){
     SubshellData *data = &node->soderzhimoe.subshell;
     fflush(stdout); // привычка перед каждым fork
     pid_t pid = fork();
@@ -131,21 +151,21 @@ static int execute_subshell(Node *node){
             int r = apply_redirection(&data->peren[i]);
             if (r == -1) _exit(1);
         }
-        int status = execute(data->body); // body это NODE_LIST. разбирается само что внутри скобок
+        int status = execute(data->body, last_status); // body это NODE_LIST. разбирается само что внутри скобок
         exit(status);
     }
 
     int status; // родитель ждет
     waitpid(pid, &status, 0);
-    return status_to_code(status); // разбираем статус по правилам ТЗ (обычный код или 128+сигнал)
+    return status_to_code(status); // статус по правилам ТЗ. обычный код или 128+сигнал
 }
 
-int execute(Node *node){
-    if(node->type == NODE_SIMPLE) return execute_simple(node);
-    if(node->type == NODE_AND_OR) return execute_and_or(node);
-    if(node->type == NODE_LIST) return execute_list(node);
-    if(node->type == NODE_PIPELINE) return execute_pipeline(node);
-    if(node->type == NODE_SUBSHELL) return execute_subshell(node);
+int execute(Node *node, int last_status){
+    if(node->type == NODE_SIMPLE) return execute_simple(node, last_status);
+    if(node->type == NODE_AND_OR) return execute_and_or(node, last_status);
+    if(node->type == NODE_LIST) return execute_list(node, last_status);
+    if(node->type == NODE_PIPELINE) return execute_pipeline(node, last_status);
+    if(node->type == NODE_SUBSHELL) return execute_subshell(node, last_status);
 
     fprintf(stderr, "mysh: этот тип узла пока не умеем выполнять\n");
     return 1;

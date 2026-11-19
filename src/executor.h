@@ -3,6 +3,6 @@
 
 #include "parser.h"
 
-int execute(Node *node); // выполняет узел дерева, возвращает код возврата
+int execute(Node *node, int last_status); // выполняет узел дерева, возвращает код возврата. last_status код команды, что выполнилась прямо перед этим узлом 
 
-#endif 
+#endif

@@ -1,11 +1,14 @@
 #include "builtin.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-static int builtin_cd(char **words) // cd команда
+static int builtin_cd(char **words, int last_status) // cd команда
 {
+    (void)last_status; // код возврата cd не зависит от прошлой команды
+
     const char *target = words[1]; // второе слово команды это куда переходим. например "cd /tmp" это "/tmp"
 
     if (target == NULL) { // а если написали просто cd без аргумента
@@ -21,12 +24,82 @@ static int builtin_cd(char **words) // cd команда
         return 1;
     }
 
-    return 0; 
+    return 0;
 }
 
-static int builtin_exit(char **words){ // exit команда
+static int builtin_pwd(char **words, int last_status) // pwd команда, печатает текущую директорию
+{
+    (void)words; // опций у pwd по тз нет, лишние слова просто не смотрим
+    (void)last_status;
+
+    size_t cap = 256;
+    char *buf = malloc(cap);
+
+    while (getcwd(buf, cap) == NULL) { // если буфер мал, getcwd вернет NULL и errno == ERANGE
+        if (errno != ERANGE) { // ошибка не в размере буфера, растить дальше смысла нет
+            perror("mysh: pwd");
+            free(buf);
+            return 1;
+        }
+        cap *= 2; // не хватило места. растим буфер вдвое и пробуем снова
+        buf = realloc(buf, cap);
+    }
+
+    printf("%s\n", buf);
+    free(buf);
+    return 0;
+}
+
+static int builtin_echo(char **words, int last_status) // echo команда
+{
+    (void)last_status;
+
+    size_t i = 1; // words[0] это само слово echo, аргументы начинаются с 1
+    int newline = 1; // печатать перевод строки в конце или нет
+
+    if (words[i] != NULL && strcmp(words[i], "-n") == 0) { // единственная опция по тз
+        newline = 0;
+        i++;
+    }
+
+    int first = 1; // нужен чтобы перед самым первым аргументом не печатать лишний пробел
+    for (; words[i] != NULL; i++) {
+        if (!first) printf(" ");
+        printf("%s", words[i]); // печатаем слово как есть, escape-последовательности не разбираем
+        first = 0;
+    }
+
+    if (newline) printf("\n");
+    return 0;
+}
+
+static int builtin_help(char **words, int last_status) // help команда, список встроенных команд
+{
     (void)words;
-    exit(0);
+    (void)last_status;
+
+    printf("встроенные команды:\n");
+    printf("  cd [каталог]  - сменить текущую директорию\n");
+    printf("  pwd           - показать текущую директорию\n");
+    printf("  echo [-n] ... - напечатать аргументы\n");
+    printf("  help          - показать этот список\n");
+    printf("  exit [код]    - выйти из интерпретатора\n");
+    return 0;
+}
+
+static int builtin_exit(char **words, int last_status) // exit команда
+{
+    int code;
+    if (words[1] != NULL) { // код передали явно, например "exit 5"
+        code = atoi(words[1]); // конвертация слов в инт
+    } else {
+        code = last_status; // код не передали. берем код той команды, что выполнилась перед exit
+    }
+
+    if (code < 0) code = 0; // тз требует обрезать код в границы 0-255
+    if (code > 255) code = 255;
+
+    exit(code);
 }
 
 typedef struct { // завел таблицу имя-команда
@@ -34,7 +107,13 @@ typedef struct { // завел таблицу имя-команда
     BuiltinFunc fn; //функция, которая её выполнит
 } BuiltinEntry;
 
-static const BuiltinEntry builtins[] = {{"cd",builtin_cd}, {"exit",builtin_exit},};
+static const BuiltinEntry builtins[] = {
+    {"cd",   builtin_cd},
+    {"pwd",  builtin_pwd},
+    {"echo", builtin_echo},
+    {"help", builtin_help},
+    {"exit", builtin_exit},
+};
 
 BuiltinFunc builtin_lookup(const char *name){
     size_t count = sizeof(builtins) / sizeof(builtins[0]); // сколько элементов в массиве builtins
@@ -44,5 +123,5 @@ BuiltinFunc builtin_lookup(const char *name){
             return builtins[i].fn;
         }
     }
-    return NULL; // прошли весь массив, совпадения не нашли — это не builtin
+    return NULL; // прошли весь массив, совпадения не нашли. это не builtin
 }
