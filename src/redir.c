@@ -25,7 +25,7 @@ int apply_redirection(const Perenapravlenie *r){ // применяет один 
         return -1;
     }
 
-    int fd = open(r->file, flags, 0644); // 0644 нужен только для O_CREAT это права доступа, которые проставятся, если файл будет реально создан
+    int fd = open(r->file, flags, 0666); // 0666 только для O_CREAT (права доступа, которые проставятся, если файл будет реально создан)
     if (fd == -1) { //если опен не открыл файл то ошибка
         perror("mysh: open");
         return -1;
