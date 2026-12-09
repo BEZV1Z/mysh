@@ -26,5 +26,8 @@ int jobs_add(pid_t pgid, pid_t *pids, size_t pids_count, const char *cmdline);
 
 Job *jobs_find(int id);// найти задание по номеру
 void jobs_remove(int id); // убрать задание из таблицы целиком
+void jobs_update(void); // проверяет через waitpid не остановился или ожил ли кто-то из фоновых
+Job *jobs_list(size_t *out_count); // отдает список всех занятых заданий
+void jobs_shutdown(void); // освобождает память всех занятых заданий. вызовем один раз перех выходом из шелла
 
 #endif
