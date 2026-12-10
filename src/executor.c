@@ -1,6 +1,7 @@
 #include "executor.h"
 #include "redir.h"
 #include "builtin.h"
+#include "jobs.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -150,12 +151,87 @@ static int execute_and_or(Node *node, int last_status){ // для энд ор
     return status; // в конце вернем результат последней выполненной команды
 }
 
+// дописывает s в buf (с учетом уже записанного len), не вылезая за bufsize. нужна для describe_node
+static void describe_append(char *buf, size_t bufsize, size_t *len, const char *s){
+    size_t n = strlen(s);
+    if (*len + 1 >= bufsize) return; // некуда писать
+    size_t room = bufsize - 1 - *len;
+    if (n > room) n = room;
+    memcpy(buf + *len, s, n);
+    *len += n;
+    buf[*len] = '\0';
+}
+
+// просто заново собирает читаемую строку команды, рекурсивно обходя дерево
+static void describe_node(const Node *node, char *buf, size_t bufsize, size_t *len){
+    switch (node->type) {
+    case NODE_SIMPLE:
+        for (size_t i = 0; node->soderzhimoe.simple.words[i] != NULL; i++) {
+            if (i > 0) describe_append(buf, bufsize, len, " ");
+            describe_append(buf, bufsize, len, node->soderzhimoe.simple.words[i]);
+        }
+        break;
+    case NODE_SUBSHELL:
+        describe_append(buf, bufsize, len, "(");
+        describe_node(node->soderzhimoe.subshell.body, buf, bufsize, len);
+        describe_append(buf, bufsize, len, ")");
+        break;
+    case NODE_PIPELINE:
+        for (size_t i = 0; i < node->soderzhimoe.pipeline.count; i++) {
+            if (i > 0) describe_append(buf, bufsize, len, node->soderzhimoe.pipeline.oper[i - 1] == TOKEN_PIPE_AND ? " |& " : " | ");
+            describe_node(node->soderzhimoe.pipeline.items[i], buf, bufsize, len);
+        }
+        break;
+    case NODE_AND_OR:
+        for (size_t i = 0; i < node->soderzhimoe.and_or.count; i++) {
+            if (i > 0) describe_append(buf, bufsize, len, node->soderzhimoe.and_or.oper[i - 1] == TOKEN_AND_AND ? " && " : " || ");
+            describe_node(node->soderzhimoe.and_or.items[i], buf, bufsize, len);
+        }
+        break;
+    case NODE_LIST: // сюда не попадаем (элемент списка сам NODE_LIST не бывает), но на всякий случай
+        for (size_t i = 0; i < node->soderzhimoe.list.count; i++) {
+            if (i > 0) describe_append(buf, bufsize, len, "; ");
+            describe_node(node->soderzhimoe.list.items[i], buf, bufsize, len);
+        }
+        break;
+    }
+}
+
+// функция отвечает за запуск одного элемента списка в фоне (то, что стоит перед &)
+static void launch_background(Node *node, int last_status){
+    char cmdline[256];
+    size_t len = 0;
+    describe_node(node, cmdline, sizeof(cmdline), &len);
+
+    fflush(stdout); // привычка перед каждым fork
+    pid_t pid = fork();
+    if (pid == -1) {
+        fprintf(stderr, "mysh: fork: %s\n", strerror(errno));
+        return;
+    }
+
+    if (pid == 0) { // РЕБЕНОК выполняет этот элемент списка целиком как обычно, синхронно
+        setpgid(0, 0); // своя группа процессов. на случай если родитель не успеет первым
+        int status = execute(node, last_status);
+        _exit(status);
+    }
+
+    setpgid(pid, pid); // и в родителе тоже. защита от гонки "кто первый setpgid вызовет"
+    int id = jobs_add(pid, &pid, 1, cmdline); // для таблицы заданий это один процесс, даже если внутри node свой конвейер
+    if (id != -1) {
+        printf("[%d] %d\n", id, (int)pid); // по тз фоновый запуск сразу печатает номер задания и pid
+    }
+}
+
 static int execute_list(Node *node, int last_status){
     ListData *data = &node->soderzhimoe.list;
     int status = last_status; // первая команда списка получает статус, который был до всего списка
     for(size_t i = 0; i < data->count; ++i){
-        status = execute(data->items[i], status); // команды выполняются одна за другой
-        if (i + 1 < data->count && data->razdelit[i] == '&') fprintf(stderr, "mysh:(&) пока не умеем выполнять\n"); // ПОЗЖЕ НАПИСАТЬ ДЛЯ АМПЕРСАНТА ВЫПОЛНЕНИЕ ФОНОМ (ждет модуль jobs)
+        if (data->razdelit[i] == '&') { // этот элемент в фон. статус не ждём и не трогаем
+            launch_background(data->items[i], status);
+        } else {
+            status = execute(data->items[i], status); // команды выполняются одна за другой
+        }
     }
     return status;
 }
