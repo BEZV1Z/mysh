@@ -182,12 +182,14 @@ static Perenapravlenie parse_redirection(Parser *p){ //разбор одного
     return (Perenapravlenie){ .op = op, .file = file }; //компактно записал запись
 }
 
-static void ensure_capacity(void **buf, size_t *cap, size_t count, size_t elem_size) // растим массив вдвое, когда он заполнен
+// растим массив вдвое, когда он заполнен. принимает указатель по значению, возвращает новый
+static void *ensure_capacity(void *buf, size_t *cap, size_t count, size_t elem_size)
 {
     if (count == *cap) {
         *cap *= 2;
-        *buf = realloc(*buf, *cap * elem_size);
+        buf = realloc(buf, *cap * elem_size);
     }
+    return buf;
 }
 
 static Node *parse_simple(Parser *p){ // разбирает одну команду. слова и редиректы в любом порядке
@@ -199,10 +201,10 @@ static Node *parse_simple(Parser *p){ // разбирает одну коман�
 
     // сначала смотрим если начинается с редиректа
     while (is_redirect_op(p->current.type)) {
-        ensure_capacity((void **)&peren, &peren_cap, peren_count, sizeof(Perenapravlenie));
+        peren = ensure_capacity(peren, &peren_cap, peren_count, sizeof(Perenapravlenie));
         peren[peren_count++] = parse_redirection(p);
     }
-    ensure_capacity((void **)&words, &words_cap, words_count, sizeof(char *)); // теперь имя команды. слово по грамматике обязательно
+    words = ensure_capacity(words, &words_cap, words_count, sizeof(char *)); // теперь имя команды. слово по грамматике обязательно
     if (p->current.type == TOKEN_WORD) {
         words[words_count++] = p->current.text;
         p->current = lexer_next(&p->lx);
@@ -214,15 +216,15 @@ static Node *parse_simple(Parser *p){ // разбирает одну коман�
     // дальше в любом порядке
     while (p->current.type == TOKEN_WORD || is_redirect_op(p->current.type)) {
         if (p->current.type == TOKEN_WORD) {
-            ensure_capacity((void **)&words, &words_cap, words_count, sizeof(char *));
+            words = ensure_capacity(words, &words_cap, words_count, sizeof(char *));
             words[words_count++] = p->current.text;
             p->current = lexer_next(&p->lx);
         } else {
-            ensure_capacity((void **)&peren, &peren_cap, peren_count, sizeof(Perenapravlenie));
+            peren = ensure_capacity(peren, &peren_cap, peren_count, sizeof(Perenapravlenie));
             peren[peren_count++] = parse_redirection(p);
         }
     }
-    ensure_capacity((void **)&words, &words_cap, words_count, sizeof(char *));
+    words = ensure_capacity(words, &words_cap, words_count, sizeof(char *));
     words[words_count] = NULL; //для определения конца массива указателей
 
     Node *node = malloc(sizeof(Node)); //записали в simple и вернули
@@ -250,7 +252,7 @@ static Node *parse_subshell(Parser *p) // разбираем subshell: "(" , lis
     Perenapravlenie *peren = malloc(peren_cap * sizeof(Perenapravlenie));
 
     while (is_redirect_op(p->current.type)) {
-        ensure_capacity((void **)&peren, &peren_cap, peren_count, sizeof(Perenapravlenie));
+        peren = ensure_capacity(peren, &peren_cap, peren_count, sizeof(Perenapravlenie));
         peren[peren_count++] = parse_redirection(p);
     }
 
@@ -279,11 +281,11 @@ static Node *parse_pipeline(Parser *p){ //разбор пайплайна. pipe-
 
     items[items_count++] = parse_command(p); // емкость не проверяем то что сразу
     while (p->current.type == TOKEN_PIPE || p->current.type == TOKEN_PIPE_AND) {
-        ensure_capacity((void **)&oper, &oper_cap, oper_count, sizeof(TokenType));
+        oper = ensure_capacity(oper, &oper_cap, oper_count, sizeof(TokenType));
         oper[oper_count++] = p->current.type; // запомнили какой именно пайп тут стоял
         p->current = lexer_next(&p->lx); // съели пайпу
 
-        ensure_capacity((void **)&items, &items_cap, items_count, sizeof(Node *));
+        items = ensure_capacity(items, &items_cap, items_count, sizeof(Node *));
         items[items_count++] = parse_command(p); // шаг вперёд
     }
 
@@ -306,11 +308,11 @@ static Node *parse_and_or(Parser *p) // разбирает and_or. пайпла�
     items[items_count++] = parse_pipeline(p); // первый пайплайн
 
     while (p->current.type == TOKEN_AND_AND || p->current.type == TOKEN_OR_OR) {
-        ensure_capacity((void **)&oper, &oper_cap, oper_count, sizeof(TokenType));
+        oper = ensure_capacity(oper, &oper_cap, oper_count, sizeof(TokenType));
         oper[oper_count++] = p->current.type; // запомнили какой это оператор
         p->current = lexer_next(&p->lx); // съели
 
-        ensure_capacity((void **)&items, &items_cap, items_count, sizeof(Node *));
+        items = ensure_capacity(items, &items_cap, items_count, sizeof(Node *));
         items[items_count++] = parse_pipeline(p);
     }
 
@@ -340,19 +342,19 @@ static Node *parse_list(Parser *p){ //разбираем list: and_or , { (";"|"
         char sep = (p->current.type == TOKEN_SEMI) ? ';' : '&'; // если semi то точка с запятой, иначе амперсант
         p->current = lexer_next(&p->lx); // съели разделитель
 
-        ensure_capacity((void **)&razdelit, &razdelit_cap, razdelit_count, sizeof(char));
+        razdelit = ensure_capacity(razdelit, &razdelit_cap, razdelit_count, sizeof(char));
         razdelit[razdelit_count++] = sep; // записали разделитель
 
         if (!starts_and_or(p->current.type)) {
             break; // разделитель был последним
         }
 
-        ensure_capacity((void **)&items, &items_cap, items_count, sizeof(Node *));
+        items = ensure_capacity(items, &items_cap, items_count, sizeof(Node *));
         items[items_count++] = parse_and_or(p); // записали если непоследний
     }
 
     if (razdelit_count < items_count) { // последний элемент кончился без разделителя после себя
-        ensure_capacity((void **)&razdelit, &razdelit_cap, razdelit_count, sizeof(char));
+        razdelit = ensure_capacity(razdelit, &razdelit_cap, razdelit_count, sizeof(char));
         razdelit[razdelit_count] = '\0';
     }
 
@@ -364,7 +366,15 @@ static Node *parse_list(Parser *p){ //разбираем list: and_or , { (";"|"
     return node;
 }
 
-Node *parser_parse(Parser *p) // разбирает строку целиком, возвращает корень дерева
-{
-    return parse_list(p);
+Node *parser_parse(Parser *p){ // разбирает строку целиком, возвращает корень дерева
+    Node *root = parse_list(p);
+    if (!p->error && p->current.type != TOKEN_EOF) {
+        syntax_error(p, "лишние символы в конце команды");
+    }
+    if (p->error) { // при ошибке отдаём NULL
+        node_free(root);
+        lexer_free_token(&p->current); // непотребленный токен тоже может держать память (если это WORD)
+        return NULL;
+    }
+    return root;
 }

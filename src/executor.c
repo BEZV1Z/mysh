@@ -46,9 +46,9 @@ static int execute_exec(Node *node, char **words, int last_status, int merge_std
 static int run_builtin(Node *node, BuiltinFunc fn, char **words, int last_status, int merge_stderr){ // применяет редиректы к builtin без форка, потом возвращает fd назад
     int saved_in = dup(0); //запасная копия fd 0 куда бы он сейчас ни указывал
     int saved_out = dup(1); //запасная копия fd 1
-    int saved_err = merge_stderr ? dup(2) : -1; //запасная копия fd 2 - нужна только если будем её подменять (|& в конвейере)
+    int saved_err = dup(2); // запасная копия fd 2 - берём всегда, не только при merge_stderr. потому что &>/&>> у самой команды тоже трогают fd 2
 
-    if (saved_in == -1 || saved_out == -1 || (merge_stderr && saved_err == -1)) { // без запасных копий восстановить fd после builtin не получится - безопаснее не выполнять его вообще
+    if (saved_in == -1 || saved_out == -1 || saved_err == -1) { // без запасных копий восстановить fd после builtin не получится - безопаснее не выполнять его вообще
         perror("mysh: dup");
         if (saved_in != -1) close(saved_in);
         if (saved_out != -1) close(saved_out);
@@ -71,17 +71,45 @@ static int run_builtin(Node *node, BuiltinFunc fn, char **words, int last_status
     fflush(stdout); // builtin мог напечатать через printf, это лежит в буфере. сбрасываем ДО восстановления fd, иначе текст уйдет не туда
     if (dup2(saved_in, 0) == -1) perror("mysh: dup2"); // возвращаем старый fd 0 на место
     if (dup2(saved_out, 1) == -1) perror("mysh: dup2"); // возвращаем старый fd 1 на место
+    if (dup2(saved_err, 2) == -1) perror("mysh: dup2"); // возвращаем старый fd 2 на место. теперь ВСЕГДА, не только при merge_stderr
     close(saved_in); // запасные копии больше не нужны
     close(saved_out);
-    if (merge_stderr) {
-        if (dup2(saved_err, 2) == -1) perror("mysh: dup2"); // возвращаем старый fd 2 на место
-        close(saved_err);
-    }
+    close(saved_err);
 
     return result;
 }
 
-static int execute_simple(Node *node, int last_status, int merge_stderr){// форкает и запускает одну внешнюю команду
+// применяет все редиректы simple-узла (и мерджит stderr если нужно) в текущем процессе. не форкает 
+// вынес отдельно, чтобы не дублировать это в execute_simple и execute_pipeline
+static int apply_simple_redirects(Node *node, int merge_stderr)
+{
+    for (size_t i = 0; i < node->soderzhimoe.simple.count; ++i) {
+        if (apply_redirection(&node->soderzhimoe.simple.peren[i]) == -1) return -1;
+    }
+    if (merge_stderr) { // |&: мердж stderr делаем после явных редиректов команды, прямо перед exec
+        if (dup2(1, 2) == -1) { perror("mysh: dup2"); return -1; }
+    }
+    return 0;
+}
+
+// выполняет внешнюю команду (редиректы + execvp) в текущем процессе, не форкает. не возвращается -
+// либо execvp заменяет образ процесса, либо сама вызывает _exit
+static void run_external_noreturn(Node *node, int merge_stderr)
+{
+    char **words = node->soderzhimoe.simple.words;
+
+    if (apply_simple_redirects(node, merge_stderr) == -1) _exit(1); // файл не открылся - дальше нечего делать
+
+    execvp(words[0], words); // приняли имя, массив аргументов. заменяет процесс текущими командами. если получилось, обрывается код тут
+    int exec_errno = errno; // запоминаем errno до дальнейших вызовов. они сами могут его перезатереть
+    fprintf(stderr, "mysh: %s: %s\n", words[0], strerror(exec_errno)); // формат по тз: mysh: <команда>: <сообщение по strerror>
+    if (exec_errno == ENOENT) { // такого файла/команды вообще нет
+        _exit(127); // команда не найдена
+    }
+    _exit(126); // нашлась, но выполнить не смогли
+}
+
+static int execute_simple(Node *node, int last_status, int merge_stderr){// запускает одну команду САМОСТОЯТЕЛЬНО (не внутри конвейера)
     char **words = node->soderzhimoe.simple.words;
 
     if (strcmp(words[0], "exec") == 0) { // exec особый случай: мимо builtin-таблицы, никогда не форкает
@@ -93,30 +121,20 @@ static int execute_simple(Node *node, int last_status, int merge_stderr){// фо
         return run_builtin(node, fn, words, last_status, merge_stderr); // builtin без форка, но с редиректами
     }
 
+    fflush(stdout); // привычка перед каждым fork
     pid_t pid = fork(); // разделили код на два процесса
     if (pid == -1) { // форк не удался - процесс не создался вообще, выполнять нечего
         fprintf(stderr, "mysh: fork: %s\n", strerror(errno));
         return 1;
     }
-    if (pid == 0) { // если щас в ребенке
-        for(size_t i = 0; i < node->soderzhimoe.simple.count; ++i){ // тут просто разбираем редиректы все что есть
-            int r;
-            r = apply_redirection(&node->soderzhimoe.simple.peren[i]);
-            if (r == -1) _exit(1); //смысла выполнять дальше нету если ошибка выходит (например файл не открылся)
-        }
-        if (merge_stderr) { // |&: мердж stderr делаем после редиректов команды, прямо перед exec
-            if (dup2(1, 2) == -1) { perror("mysh: dup2"); _exit(1); }
-        }
-        execvp(words[0], words); // приняли имя, массив аргументов. заменяет процесс текущими командами. если получилось, обрывается код тут
-        int exec_errno = errno; // запоминаем errno до дальнейших вызовов. они сами могут его перезатереть
-        fprintf(stderr, "mysh: %s: %s\n", words[0], strerror(exec_errno)); // формат по тз: mysh: <команда>: <сообщение по strerror>
-        if (exec_errno == ENOENT) { // такого файла/команды вообще нет
-            _exit(127); // команда не найдена
-        }
-        _exit(126); // нашлась, но выполнить не смогли
+    if (pid == 0) { // РЕБЕНОК. логика 'применить редиректы и exec' вынесена отдельно -- execute_pipeline вызывает ее напрямую в своем ребенке без повторного форк
+        run_external_noreturn(node, merge_stderr); // никогда не возвращается
     }
     int status; // сюда будем записывать результат ребенка. сюда попадем вообще если это родитель (код выше не выполнился)
-    waitpid(pid, &status, 0); // будем ждать пока ребенок с указанным pid не закончится
+    if (waitpid(pid, &status, 0) == -1) { // если waitpid упал с ошибкой то status не трогаем, он не инициализирован
+        perror("mysh: waitpid");
+        return 1;
+    }
     return status_to_code(status); // статус по правилам ТЗ. обычный код или 128+сигнал
 }
 
@@ -142,8 +160,19 @@ static int execute_list(Node *node, int last_status){
     return status;
 }
 
-static int execute_subshell(Node *node, int last_status, int merge_stderr){
+// выполняет тело subshell (редиректы скобки + сам body) в текущем процессе. не форкает
+static int run_subshell_body(Node *node, int last_status, int merge_stderr){
     SubshellData *data = &node->soderzhimoe.subshell;
+    for (size_t i = 0; i < data->count; ++i) { // редиректы стоящие после скобок
+        if (apply_redirection(&data->peren[i]) == -1) return 1;
+    }
+    if (merge_stderr) { // |&: мердж stderr делаем после редиректов скобки, один раз на весь subshell целиком
+        if (dup2(1, 2) == -1) { perror("mysh: dup2"); return 1; }
+    }
+    return execute(data->body, last_status); // body это NODE_LIST
+}
+
+static int execute_subshell(Node *node, int last_status, int merge_stderr){ // запускает subshell САМОСТОЯТЕЛЬНО (не внутри конвейера)
     fflush(stdout); // привычка перед каждым fork
     pid_t pid = fork();
 
@@ -153,23 +182,17 @@ static int execute_subshell(Node *node, int last_status, int merge_stderr){
     }
 
     if (pid == 0) { // РЕБЕНОК. целиком изолированная копия шелла для всего, что в скобках
-        for (size_t i = 0; i < data->count; ++i) { // редиректы, стоящие после скобок
-            int r = apply_redirection(&data->peren[i]);
-            if (r == -1) _exit(1);
-        }
-        if (merge_stderr) { // |&: мердж stderr делаем после редиректов скобки, один раз на весь subshell целиком
-            if (dup2(1, 2) == -1) { perror("mysh: dup2"); _exit(1); }
-        }
-        int status = execute(data->body, last_status); // body это NODE_LIST
+        int status = run_subshell_body(node, last_status, merge_stderr);
         _exit(status); // _exit, не exit - та же причина, что и в execute_pipeline (не трогать унаследованный stdin родителя)
     }
 
     int status; // родитель ждет
-    waitpid(pid, &status, 0);
+    if (waitpid(pid, &status, 0) == -1) { // проверяем код возврата. иначе ниже рискуем читать неинициализированный status
+        perror("mysh: waitpid");
+        return 1;
+    }
     return status_to_code(status); // статус по правилам ТЗ. обычный код или 128+сигнал
 }
-
-static int execute_ex(Node *node, int last_status, int merge_stderr); // нужен раньше execute_pipeline, которая его вызывает
 
 static int execute_pipeline(Node *node, int last_status){
     PipelineData *data = &node->soderzhimoe.pipeline;
@@ -213,11 +236,26 @@ static int execute_pipeline(Node *node, int last_status){
                 close(fds[1]);
             }
 
-            // этот сегмент конвейера стоял перед "|&", а не перед "|"? тогда его stderr после
-            // собственных редиректов тоже нужно отправить туда же, куда сейчас смотрит stdout
-            int merge_this = has_next && (data->oper[i] == TOKEN_PIPE_AND);
-            int status = execute_ex(data->items[i], last_status, merge_this); // команда или subshell (так требует грамматика pipeline)
-            _exit(status);
+            int merge_this = has_next && (data->oper[i] == TOKEN_PIPE_AND); // стоял перед "|&" значит мерджим и свой stderr туда куда сейчас смотрит stdout
+            Node *seg = data->items[i]; // по грамматике pipeline тут только NODE_SIMPLE или NODE_SUBSHELL
+
+            // зовем "тело без форка" напрямую
+            if (seg->type == NODE_SIMPLE) {
+                char **seg_words = seg->soderzhimoe.simple.words;
+                if (strcmp(seg_words[0], "exec") == 0) {
+                    _exit(execute_exec(seg, seg_words, last_status, merge_this));
+                }
+                BuiltinFunc seg_fn = builtin_lookup(seg_words[0]);
+                if (seg_fn != NULL) {
+                    _exit(run_builtin(seg, seg_fn, seg_words, last_status, merge_this));
+                }
+                run_external_noreturn(seg, merge_this); // execvp или _exit внутри. сюда не возвращаемся
+            } else if (seg->type == NODE_SUBSHELL) {
+                _exit(run_subshell_body(seg, last_status, merge_this));
+            } else {
+                _exit(execute(seg, last_status)); // по грамматике сюда не попадаем, но на всякий случай
+            }
+        } 
 
         // РОДИТЕЛЬ
         pids[i] = pid; // запомнили ID только что созданного ребенка в массив с индексом i
@@ -235,7 +273,10 @@ static int execute_pipeline(Node *node, int last_status){
     for (size_t i = 0; i < data->count; i++) {
         if (pids[i] == -1) break; // дальше процессы не запускались вообще - ждать нечего (malloc не зануляет память)
         int status;
-        waitpid(pids[i], &status, 0);
+        if (waitpid(pids[i], &status, 0) == -1) { // проверяем код возврата. иначе рискуем читать неинициализированный status ниже
+            perror("mysh: waitpid");
+            continue; // status не трогаем. просто не используем его для final_status в этой итерации
+        }
         if (!launch_failed && i == data->count - 1) { // код возврата конвейера это код возврата последней команды, но только если весь конвейер запустился
             final_status = status_to_code(status);
         }
@@ -243,13 +284,6 @@ static int execute_pipeline(Node *node, int last_status){
 
     free(pids);
     return final_status;
-}
-}
-
-static int execute_ex(Node *node, int last_status, int merge_stderr){ // как execute(), но умеет передать merge_stderr (нужно только внутри конвейера, его элементам)
-    if (node->type == NODE_SIMPLE) return execute_simple(node, last_status, merge_stderr);
-    if (node->type == NODE_SUBSHELL) return execute_subshell(node, last_status, merge_stderr);
-    return execute(node, last_status); // по грамматике pipeline сюда не попадаем (там только simple и subshell), но на всякий случай
 }
 
 int execute(Node *node, int last_status){

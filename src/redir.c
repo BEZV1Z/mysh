@@ -48,18 +48,22 @@ int apply_redirection(const Perenapravlenie *r){ // применяет один 
         return -1;
     }
 
-    if (dup2(fd, target) == -1) { //дап2 заставляет указывать дескрптор таргет(0 или 1) туда же куда и фд
-        fprintf(stderr, "mysh: %s: %s\n", r->file, strerror(errno));
-        close(fd);
-        return -1;
+    if (fd != target) { // fd мог случайно совпасть с target (ядро отдаёт наименьший свободный номер). тогда dup2 не нужен и закрывать fd потом нельзя
+        if (dup2(fd, target) == -1) { //дап2 заставляет указывать дескрптор таргет(0 или 1) туда же куда и фд
+            fprintf(stderr, "mysh: %s: %s\n", r->file, strerror(errno));
+            close(fd);
+            return -1;
+        }
     }
 
-    if (target2 != -1 && dup2(fd, target2) == -1) { // &> и &>>: тот же самый fd дублируем ещё и на второй дескриптор
-        fprintf(stderr, "mysh: %s: %s\n", r->file, strerror(errno));
-        close(fd);
-        return -1;
+    if (target2 != -1 && fd != target2) { // &> и &>>: тот же самый fd дублируем ещё и на второй дескриптор
+        if (dup2(fd, target2) == -1) {
+            fprintf(stderr, "mysh: %s: %s\n", r->file, strerror(errno));
+            if (fd != target) close(fd); // fd мог уже стать target выше. его не закрываем
+            return -1;
+        }
     }
 
-    close(fd); // dup2 уже сделал копии на target (и target2), сам fd больше не нужен
+    if (fd != target && fd != target2) close(fd); // закрываем временный fd, только если он не стал сам одной из целей
     return 0;
 }
