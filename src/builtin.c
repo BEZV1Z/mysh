@@ -1,4 +1,5 @@
 #include "builtin.h"
+#include "jobs.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,6 +97,22 @@ static int builtin_umask(char **words, int last_status) // umask команда,
     return 0;
 }
 
+static int builtin_jobs(char **words, int last_status) // jobs команда, печатает все фоновые задания
+{
+    (void)words; // аргументов по тз не принимает
+    (void)last_status;
+
+    jobs_update(); // обновляем статусы перед печатью, чтобы не показать уже умершее задание
+    size_t count;
+    Job *list = jobs_list(&count);
+
+    for (size_t i = 0; i < count; i++) {
+        const char *state = (list[i].state == JOB_STOPPED) ? "Stopped" : "Running"; // Done сюда не долетает. jobs_update сам убирает завершенные
+        printf("[%d]+ %s\t%s\n", list[i].id, state, list[i].cmdline);
+    }
+    return 0;
+}
+
 static int builtin_help(char **words, int last_status) // help команда, список встроенных команд
 {
     (void)words;
@@ -107,6 +124,7 @@ static int builtin_help(char **words, int last_status) // help команда, �
     printf("  echo [-n] ...     - напечатать аргументы\n");
     printf("  exec [команда ...]- заменить процесс шелла командой (без аргументов - применить редиректы навсегда)\n");
     printf("  umask [маска]     - показать или выставить маску прав по умолчанию\n");
+    printf("  jobs              - показать список фоновых заданий\n");
     printf("  help              - показать этот список\n");
     printf("  exit [код]        - выйти из интерпретатора\n");
     return 0;
@@ -137,6 +155,7 @@ static const BuiltinEntry builtins[] = {
     {"pwd",   builtin_pwd},
     {"echo",  builtin_echo},
     {"umask", builtin_umask},
+    {"jobs",  builtin_jobs},
     {"help",  builtin_help},
     {"exit",  builtin_exit},
 };
