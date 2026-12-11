@@ -13,6 +13,7 @@ typedef struct {
 } JobSlot;
 
 static JobSlot table[MYSH_MAX_JOBS]; // завели таблицу через массив
+static unsigned long next_seq = 1; // счетчик для seq, растет всегда, не переиспользуется
 
 void jobs_init(void){ // обходим все 64 слота и помечаем каждый свободным
     for (size_t i = 0; i < MYSH_MAX_JOBS; i++) {
@@ -44,6 +45,7 @@ int jobs_add(pid_t pgid, pid_t *pids, size_t pids_count, const char *cmdline){
         table[i].job.cmdline = malloc(len + 1); // своя копия строки команды
         memcpy(table[i].job.cmdline, cmdline, len + 1); // +1 чтобы записать и '\0'
         table[i].job.state = JOB_RUNNING; // выставили начальное значение
+        table[i].job.seq = next_seq++; // новое задание - оно и есть самое свежее ("+")
         return table[i].job.id; // возвращаем номер только что созданного задания
     }
 
@@ -108,4 +110,29 @@ Job *jobs_list(size_t *out_count){
     }
     *out_count = n;
     return buf;
+}
+
+Job *jobs_current(void){ // ищем максимальный seq среди занятых слотов
+    JobSlot *best = NULL;
+    for (size_t i = 0; i < MYSH_MAX_JOBS; i++) {
+        if (!table[i].used) continue;
+        if (best == NULL || table[i].job.seq > best->job.seq) best = &table[i];
+    }
+    return best ? &best->job : NULL;
+}
+
+Job *jobs_previous(void){ // текущее исключаем, среди остальных снова ищем максимальный seq
+    Job *cur = jobs_current();
+    JobSlot *best = NULL;
+    for (size_t i = 0; i < MYSH_MAX_JOBS; i++) {
+        if (!table[i].used) continue;
+        if (cur != NULL && table[i].job.id == cur->id) continue;
+        if (best == NULL || table[i].job.seq > best->job.seq) best = &table[i];
+    }
+    return best ? &best->job : NULL;
+}
+
+void jobs_touch(int id){ // находит задание по номеру через jobs_find, перезаписывает его seq на следующее значение счётчика next_seq
+    Job *j = jobs_find(id);
+    if (j != NULL) j->seq = next_seq++; // стало самым свежим - теперь это "+"
 }

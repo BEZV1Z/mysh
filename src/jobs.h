@@ -17,6 +17,7 @@ typedef struct {
     size_t pids_count; // колво
     JobState state;
     char *cmdline; // текст команды как ввёл пользователь (для jobs)
+    unsigned long seq; // растет всегда, не переиспользуется. нужен чтобы найти "+"/"-" задание
 } Job;
 
 void jobs_init(void); // готовит таблицу к работе. вызываем один раз при старте шелла
@@ -29,5 +30,9 @@ void jobs_remove(int id); // убрать задание из таблицы ц�
 void jobs_update(void); // проверяет через waitpid не остановился или ожил ли кто-то из фоновых
 Job *jobs_list(size_t *out_count); // отдает список всех занятых заданий
 void jobs_shutdown(void); // освобождает память всех занятых заданий. вызовем один раз перех выходом из шелла
+
+Job *jobs_current(void); // текущее задание ("+") - последнее тронутое
+Job *jobs_previous(void); // предыдущее задание ("-")
+void jobs_touch(int id); // отметить задание как последнее тронутое (стало текущим)
 
 #endif

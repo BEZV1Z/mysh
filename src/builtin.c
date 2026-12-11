@@ -1,10 +1,12 @@
 #include "builtin.h"
 #include "jobs.h"
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static int builtin_cd(char **words, int last_status) // cd команда
@@ -105,11 +107,105 @@ static int builtin_jobs(char **words, int last_status) // jobs команда, �
     jobs_update(); // обновляем статусы перед печатью, чтобы не показать уже умершее задание
     size_t count;
     Job *list = jobs_list(&count);
+    Job *cur = jobs_current(); // для маркера "+"
+    Job *prev = jobs_previous(); // для маркера "-"
 
     for (size_t i = 0; i < count; i++) {
         const char *state = (list[i].state == JOB_STOPPED) ? "Stopped" : "Running"; // Done сюда не долетает. jobs_update сам убирает завершенные
-        printf("[%d]+ %s\t%s\n", list[i].id, state, list[i].cmdline);
+        char marker = ' ';
+        if (cur != NULL && list[i].id == cur->id) marker = '+';
+        else if (prev != NULL && list[i].id == prev->id) marker = '-';
+        printf("[%d]%c %s\t%s\n", list[i].id, marker, state, list[i].cmdline);
     }
+    return 0;
+}
+
+static int status_to_code(int status){ // тот же расчет, что и в executor.c
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    return 1;
+}
+
+// находит задание по спецификатору: "%2"/"2", "%+"/"+", "%-"/"-". без аргумента - текущее задание
+static Job *resolve_job_spec(const char *spec)
+{
+    if (spec == NULL) return jobs_current();
+    if (spec[0] == '%') spec++; // % необязателен
+
+    if (strcmp(spec, "+") == 0) return jobs_current();
+    if (strcmp(spec, "-") == 0) return jobs_previous();
+
+    char *end;
+    long id = strtol(spec, &end, 10);
+    if (*end != '\0' || id <= 0) return NULL;
+    return jobs_find((int)id);
+}
+
+static int builtin_fg(char **words, int last_status){ // fg команда, переводит задание на передний план
+    (void)last_status;
+    if (!isatty(STDIN_FILENO)) { // неинтерактивный режим - управление заданиями отключено
+        fprintf(stderr, "mysh: fg: нет управления заданиями\n");
+        return 1;
+    }
+    Job *job = resolve_job_spec(words[1]);
+    if (job == NULL) {
+        if (words[1] == NULL) fprintf(stderr, "mysh: fg: нет текущего задания\n");
+        else fprintf(stderr, "mysh: fg: %s: нет такого задания\n", words[1]);
+        return 1;
+    }
+    jobs_touch(job->id); // стало текущим
+    printf("%s\n", job->cmdline); // перед ожиданием печатаем команду задания
+
+    pid_t pgid = job->pgid;
+    tcsetpgrp(STDIN_FILENO, pgid); // отдаем терминал
+    kill(-pgid, SIGCONT); // будим группу, если была остановлена
+
+    int any_stopped = 0, stop_signal = 0, final_status = 0;
+    for (size_t i = 0; i < job->pids_count; i++) {
+        int status;
+        if (waitpid(job->pids[i], &status, WUNTRACED) == -1) {
+            perror("mysh: waitpid");
+            continue;
+        }
+        if (WIFSTOPPED(status)) {
+            any_stopped = 1;
+            stop_signal = WSTOPSIG(status);
+            continue;
+        }
+        if (i == job->pids_count - 1) final_status = status_to_code(status);
+    }
+
+    tcsetpgrp(STDIN_FILENO, getpgrp()); // забираем терминал обратно
+
+    if (any_stopped) {
+        job->state = JOB_STOPPED;
+        printf("[%d]+ Stopped\t%s\n", job->id, job->cmdline);
+        return 128 + stop_signal;
+    }
+
+    jobs_remove(job->id); // отработало целиком - больше не нужно
+    return final_status;
+}
+
+static int builtin_bg(char **words, int last_status){ // bg команда, продолжает остановленное задание в фоне
+    (void)last_status;
+
+    if (!isatty(STDIN_FILENO)) { // неинтерактивный режим - управление заданиями отключено
+        fprintf(stderr, "mysh: bg: нет управления заданиями\n");
+        return 1;
+    }
+
+    Job *job = resolve_job_spec(words[1]);
+    if (job == NULL) {
+        if (words[1] == NULL) fprintf(stderr, "mysh: bg: нет текущего задания\n");
+        else fprintf(stderr, "mysh: bg: %s: нет такого задания\n", words[1]);
+        return 1;
+    }
+
+    jobs_touch(job->id);
+    job->state = JOB_RUNNING;
+    kill(-job->pgid, SIGCONT); // будим группу, терминал не трогаем
+    printf("[%d]+ %s &\n", job->id, job->cmdline);
     return 0;
 }
 
@@ -125,6 +221,8 @@ static int builtin_help(char **words, int last_status) // help команда, �
     printf("  exec [команда ...]- заменить процесс шелла командой (без аргументов - применить редиректы навсегда)\n");
     printf("  umask [маска]     - показать или выставить маску прав по умолчанию\n");
     printf("  jobs              - показать список фоновых заданий\n");
+    printf("  fg [%%n]           - перевести задание на передний план\n");
+    printf("  bg [%%n]           - продолжить задание в фоне\n");
     printf("  help              - показать этот список\n");
     printf("  exit [код]        - выйти из интерпретатора\n");
     return 0;
@@ -156,6 +254,8 @@ static const BuiltinEntry builtins[] = {
     {"echo",  builtin_echo},
     {"umask", builtin_umask},
     {"jobs",  builtin_jobs},
+    {"fg",    builtin_fg},
+    {"bg",    builtin_bg},
     {"help",  builtin_help},
     {"exit",  builtin_exit},
 };
