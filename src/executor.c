@@ -1,3 +1,4 @@
+// исполнитель: обходит дерево команд и реально запускает его (fork/exec/pipe/wait)
 #include "executor.h"
 #include "redir.h"
 #include "builtin.h"
@@ -41,8 +42,10 @@ static int execute_exec(Node *node, char **words, int last_status, int merge_std
     int exec_errno = errno; // ВАЖНО: запоминаем errno ДО дальнейших вызовов. они сами могут его перезатереть
     fprintf(stderr, "mysh: exec: %s: %s\n", words[1], strerror(exec_errno)); // формат по тз: mysh: <команда>: <сообщение по strerror>
     if (exec_errno == ENOENT) { // такого файла/команды вообще нет
+        if (!mysh_interactive) exit(127); // неинтерактивный шелл тут завершается сам
         return 127; // команда не найдена
     }
+    if (!mysh_interactive) exit(126); // неинтерактивный шелл тут завершается сам
     return 126; // нашлась, но выполнить не смогли
 }
 
@@ -142,7 +145,7 @@ static int execute_simple(Node *node, int last_status, int merge_stderr){// за
     }
 
     fflush(stdout); // привычка перед каждым fork
-    int job_control = isatty(STDIN_FILENO) && getpid() == mysh_shell_pid; // терминалом рулим только из самого шелла, не из потомка
+    int job_control = mysh_interactive && getpid() == mysh_shell_pid; // терминалом рулим только из самого шелла, не из потомка
     pid_t pid = fork(); // разделили код на два процесса
     if (pid == -1) { // форк не удался - процесс не создался вообще, выполнять нечего
         fprintf(stderr, "mysh: fork: %s\n", strerror(errno));
@@ -162,7 +165,7 @@ static int execute_simple(Node *node, int last_status, int merge_stderr){// за
         tcsetpgrp(STDIN_FILENO, pid); // отдаем ей терминал
     }
     int status; // сюда будем записывать результат ребенка. сюда попадем вообще если это родитель (код выше не выполнился)
-    if (waitpid(pid, &status, WUNTRACED) == -1) { // WUNTRACED - видим и Ctrl-Z, не только завершение
+    if (mysh_waitpid(pid, &status, WUNTRACED) == -1) { // WUNTRACED - видим и Ctrl-Z, не только завершение
         perror("mysh: waitpid");
         return 1;
     }
@@ -283,7 +286,7 @@ static int run_subshell_body(Node *node, int last_status, int merge_stderr){
 
 static int execute_subshell(Node *node, int last_status, int merge_stderr){ // запускает subshell САМОСТОЯТЕЛЬНО (не внутри конвейера)
     fflush(stdout); // привычка перед каждым fork
-    int job_control = isatty(STDIN_FILENO) && getpid() == mysh_shell_pid; // терминалом рулим только из самого шелла, не из потомка
+    int job_control = mysh_interactive && getpid() == mysh_shell_pid; // терминалом рулим только из самого шелла, не из потомка
     pid_t pid = fork();
 
     if (pid == -1) { // форк не удался - subshell выполнить не получится
@@ -307,7 +310,7 @@ static int execute_subshell(Node *node, int last_status, int merge_stderr){ // �
         tcsetpgrp(STDIN_FILENO, pid); // отдаем ему терминал
     }
     int status; // родитель ждет
-    if (waitpid(pid, &status, WUNTRACED) == -1) { // WUNTRACED - видим и Ctrl-Z, не только завершение
+    if (mysh_waitpid(pid, &status, WUNTRACED) == -1) { // WUNTRACED - видим и Ctrl-Z, не только завершение
         perror("mysh: waitpid");
         return 1;
     }
@@ -322,7 +325,7 @@ static int execute_pipeline(Node *node, int last_status){
     pid_t *pids = malloc(data->count * sizeof(pid_t)); // тут запомним всех детей, чтобы потом подождать каждого
     int prev_read = -1; // труба от предыдущей команды, из которой читает текущая. -1 = я первый
     int launch_failed = 0; // если pipe/fork где то не удался. дальше по конвейеру не запускаем, но уже созданных детей все равно ждем
-    int job_control = isatty(STDIN_FILENO) && getpid() == mysh_shell_pid; // терминалом рулим только из самого шелла, не из потомка
+    int job_control = mysh_interactive && getpid() == mysh_shell_pid; // терминалом рулим только из самого шелла, не из потомка
     pid_t job_pgid = 0; // группа конвейера = pid первого сегмента. 0 - пока не знаем
 
     for (size_t i = 0; i < data->count; i++) {
@@ -410,7 +413,7 @@ static int execute_pipeline(Node *node, int last_status){
     for (size_t i = 0; i < data->count; i++) {
         if (pids[i] == -1) break; // дальше процессы не запускались вообще - ждать нечего (malloc не зануляет память)
         int status;
-        if (waitpid(pids[i], &status, WUNTRACED) == -1) { // WUNTRACED - видим и Ctrl-Z, не только завершение
+        if (mysh_waitpid(pids[i], &status, WUNTRACED) == -1) { // WUNTRACED - видим и Ctrl-Z, не только завершение
             perror("mysh: waitpid");
             continue; // status не трогаем. просто не используем его для final_status в этой итерации
         }

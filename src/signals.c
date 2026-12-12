@@ -1,10 +1,12 @@
 #include "signals.h"
 #include <errno.h>
 #include <stdio.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 volatile sig_atomic_t mysh_sigint_received = 0; // флаг "пришел Ctrl-C"
 pid_t mysh_shell_pid = 0; // pid самого шелла
+int mysh_interactive = 0; // 1 если stdin - терминал
 
 static void sigint_handler(int signo) // ловит Ctrl-C
 {
@@ -45,4 +47,12 @@ void child_reset_signals(void)
     signal(SIGTTIN, SIG_DFL);
     signal(SIGTTOU, SIG_DFL);
     signal(SIGINT, SIG_DFL);
+}
+
+pid_t mysh_waitpid(pid_t pid, int *status, int options){
+    pid_t r;
+    do {
+        r = waitpid(pid, status, options); // если прервано сигналом - просто повторяем вызов
+    } while (r == -1 && errno == EINTR);
+    return r;
 }

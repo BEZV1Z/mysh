@@ -1,5 +1,7 @@
+// встроенные команды: cd, pwd, echo, umask, jobs, fg, bg, kill, wait, disown, help, exit
 #include "builtin.h"
 #include "jobs.h"
+#include "signals.h"
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -12,6 +14,11 @@
 static int builtin_cd(char **words, int last_status) // cd команда
 {
     (void)last_status; // код возврата cd не зависит от прошлой команды
+
+    if (words[1] != NULL && words[2] != NULL) { // лишний аргумент
+        fprintf(stderr, "mysh: cd: слишком много аргументов\n");
+        return 1;
+    }
 
     const char *target = words[1]; // второе слово команды это куда переходим. например "cd /tmp" это "/tmp"
 
@@ -143,7 +150,7 @@ static Job *resolve_job_spec(const char *spec)
 
 static int builtin_fg(char **words, int last_status){ // fg команда, переводит задание на передний план
     (void)last_status;
-    if (!isatty(STDIN_FILENO)) { // неинтерактивный режим - управление заданиями отключено
+    if (!isatty(STDIN_FILENO) || getpid() != mysh_shell_pid) { // неинтерактивный режим - управление заданиями отключено
         fprintf(stderr, "mysh: fg: нет управления заданиями\n");
         return 1;
     }
@@ -163,7 +170,7 @@ static int builtin_fg(char **words, int last_status){ // fg команда, пе
     int any_stopped = 0, stop_signal = 0, final_status = 0;
     for (size_t i = 0; i < job->pids_count; i++) {
         int status;
-        if (waitpid(job->pids[i], &status, WUNTRACED) == -1) {
+        if (mysh_waitpid(job->pids[i], &status, WUNTRACED) == -1) {
             perror("mysh: waitpid");
             continue;
         }
@@ -190,7 +197,7 @@ static int builtin_fg(char **words, int last_status){ // fg команда, пе
 static int builtin_bg(char **words, int last_status){ // bg команда, продолжает остановленное задание в фоне
     (void)last_status;
 
-    if (!isatty(STDIN_FILENO)) { // неинтерактивный режим - управление заданиями отключено
+    if (!isatty(STDIN_FILENO) || getpid() != mysh_shell_pid) { // неинтерактивный режим - управление заданиями отключено
         fprintf(stderr, "mysh: bg: нет управления заданиями\n");
         return 1;
     }
@@ -276,7 +283,7 @@ static int builtin_wait(char **words, int last_status){ // wait команда. 
         for (size_t i = 0; i < count; i++) {
             for (size_t j = 0; j < list[i].pids_count; j++) {
                 int status;
-                waitpid(list[i].pids[j], &status, 0);
+                if (mysh_waitpid(list[i].pids[j], &status, 0) == -1) perror("mysh: waitpid");
             }
         }
         for (size_t i = 0; i < count; i++) jobs_remove(list[i].id); // все отработали - убираем из таблицы
@@ -290,7 +297,7 @@ static int builtin_wait(char **words, int last_status){ // wait команда. 
         int final_status = 0;
         for (size_t i = 0; i < job->pids_count; i++) {
             int status;
-            if (waitpid(job->pids[i], &status, 0) == -1) { perror("mysh: waitpid"); continue; }
+            if (mysh_waitpid(job->pids[i], &status, 0) == -1) { perror("mysh: waitpid"); continue; }
             if (i == job->pids_count - 1) final_status = status_to_code(status);
         }
         jobs_remove(id);
@@ -301,7 +308,7 @@ static int builtin_wait(char **words, int last_status){ // wait команда. 
     long pid = strtol(words[1], &end, 10);
     if (*end != '\0' || pid <= 0) { fprintf(stderr, "mysh: wait: %s: некорректный pid\n", words[1]); return 1; }
     int status;
-    if (waitpid((pid_t)pid, &status, 0) == -1) { fprintf(stderr, "mysh: wait: %s: %s\n", words[1], strerror(errno)); return 1; }
+    if (mysh_waitpid((pid_t)pid, &status, 0) == -1) { fprintf(stderr, "mysh: wait: %s: %s\n", words[1], strerror(errno)); return 1; }
     return status_to_code(status);
 }
 
@@ -315,7 +322,7 @@ static int builtin_disown(char **words, int last_status) // disown команд�
         else fprintf(stderr, "mysh: disown: %s: нет такого задания\n", words[1]);
         return 1;
     }
-    jobs_remove(job->id); // сами процессы продолжают работать, просто больше не наши задания
+    jobs_remove(job->id); // сами процессы продолжают работу, просто больше не наши задания
     return 0;
 }
 
