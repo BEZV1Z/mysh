@@ -19,6 +19,12 @@ static int status_to_code(int status){ // переводит статус из w
     return 1; //на всякий случай
 }
 
+// 126/127 по конвенции значат "команда не нашлась/не смогла выполниться" (run_external_noreturn).
+// тз: неинтерактивный шелл в этом случае завершается сам а не идет дальше по скрипту
+static void check_exec_abort(int code) {
+    if (!mysh_interactive && (code == 126 || code == 127)) exit(code);
+}
+
 static int execute_exec(Node *node, char **words, int last_status, int merge_stderr){ // exec не форкает, редиректы применяет навсегда без сохранения и восстановления
     (void)last_status; // код возврата exec не зависит от прошлой команды
 
@@ -171,7 +177,9 @@ static int execute_simple(Node *node, int last_status, int merge_stderr){// за
     }
     if (job_control) tcsetpgrp(STDIN_FILENO, getpgrp()); // забираем терминал обратно
     if (WIFSTOPPED(status)) return report_stopped(node, pid, &pid, 1, WSTOPSIG(status));
-    return status_to_code(status); // статус по правилам ТЗ. обычный код или 128+сигнал
+    int code = status_to_code(status); // статус по правилам ТЗ. обычный код или 128+сигнал
+    check_exec_abort(code);
+    return code;
 }
 
 static int execute_and_or(Node *node, int last_status){ // для энд ор
@@ -316,7 +324,9 @@ static int execute_subshell(Node *node, int last_status, int merge_stderr){ // �
     }
     if (job_control) tcsetpgrp(STDIN_FILENO, getpgrp()); // забираем терминал обратно
     if (WIFSTOPPED(status)) return report_stopped(node, pid, &pid, 1, WSTOPSIG(status));
-    return status_to_code(status); // статус по правилам ТЗ. обычный код или 128+сигнал
+    int code = status_to_code(status); // статус по правилам ТЗ. обычный код или 128+сигнал
+    check_exec_abort(code);
+    return code;
 }
 
 static int execute_pipeline(Node *node, int last_status){
@@ -422,8 +432,10 @@ static int execute_pipeline(Node *node, int last_status){
             stop_signal = WSTOPSIG(status);
             continue;
         }
+        int code = status_to_code(status); // код этого сегмента конвейера
+        check_exec_abort(code);
         if (!launch_failed && i == data->count - 1) { // код возврата конвейера это код возврата последней команды, но только если весь конвейер запустился
-            final_status = status_to_code(status);
+            final_status = code;
         }
     }
 

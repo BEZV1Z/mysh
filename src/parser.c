@@ -7,6 +7,13 @@ void parser_init(Parser *p, const char *line) // готовит парсер к 
     lexer_init(&p->lx, line);
     p->current = lexer_next(&p->lx); // сразу читаем первый токен
     p->error = 0; // ошибок пока не было
+    p->incomplete = 0;
+}
+
+static void skip_linebreak(Parser *p){ // linebreak = NEWLINE* - проглатываем все переводы строк подряд
+    while (p->current.type == TOKEN_NEWLINE) {
+        p->current = lexer_next(&p->lx);
+    }
 }
 
 static void syntax_error(Parser *p, const char *msg) // сообщает о синтаксической ошибке (печатаем только первую, чтобы не заспамить)
@@ -174,6 +181,9 @@ static Perenapravlenie parse_redirection(Parser *p){ //разбор одного
     if (p->current.type == TOKEN_WORD) { // как и должно быть. дальше идет имя файла
         file = p->current.text; // забрали имя файла
         p->current = lexer_next(&p->lx);
+    } else if (p->current.type == TOKEN_EOF && !p->error) { // строка кончилась сразу после редиректа - может допишут дальше
+        p->incomplete = 1;
+        file = empty_word();
     } else { // а тут что-то не то, вместо имени файла другой оператор или конец строки
         syntax_error(p, "после '<', '>' или '>>' ожидалось имя файла");
         file = empty_word(); // заглушка вместо NULL, текущий токен не трогаем. пусть с ним разбирается кто вызвал parse_redirection
@@ -208,6 +218,9 @@ static Node *parse_simple(Parser *p){ // разбирает одну коман�
     if (p->current.type == TOKEN_WORD) {
         words[words_count++] = p->current.text;
         p->current = lexer_next(&p->lx);
+    } else if (p->current.type == TOKEN_EOF && !p->error) { // строка кончилась, а имени команды еще не было - например висящий '|' в конце строки
+        p->incomplete = 1;
+        words[words_count++] = empty_word();
     } else { // команда начинается не со слова (например '| echo hi' или '> file').текущий токен не трогаем, пусть разберется вызывающий (parse_pipeline и тд)
         syntax_error(p, "ожидалось имя команды");
         words[words_count++] = empty_word();
@@ -240,10 +253,13 @@ static Node *parse_list(Parser *p); // предварительное объяв
 static Node *parse_subshell(Parser *p) // разбираем subshell: "(" , list , ")" , { redirection }
 {
     p->current = lexer_next(&p->lx); // съели открывающую скобку
+    skip_linebreak(p); // переводы строк сразу после "(" ничего не значат
     Node *body = parse_list(p); // внутри скобок целый list РЕКУРСИЯ
 
     if (p->current.type == TOKEN_RPAREN) {
         p->current = lexer_next(&p->lx); // съели закрывающую скобку
+    } else if (p->current.type == TOKEN_EOF && !p->error) { // скобка пока не закрыта, но строка еще может продолжиться
+        p->incomplete = 1;
     } else { // скобку не нашли, значит она не закрыта. текущий токен не трогаем
         syntax_error(p, "ожидалась ')' для закрытия скобки подоболочки");
     }
@@ -284,6 +300,7 @@ static Node *parse_pipeline(Parser *p){ //разбор пайплайна. pipe-
         oper = ensure_capacity(oper, &oper_cap, oper_count, sizeof(TokenType));
         oper[oper_count++] = p->current.type; // запомнили какой именно пайп тут стоял
         p->current = lexer_next(&p->lx); // съели пайпу
+        skip_linebreak(p); // перевод строки сразу после "|"/"|&" ничего не значит
 
         items = ensure_capacity(items, &items_cap, items_count, sizeof(Node *));
         items[items_count++] = parse_command(p); // шаг вперёд
@@ -311,6 +328,7 @@ static Node *parse_and_or(Parser *p) // разбирает and_or. пайпла�
         oper = ensure_capacity(oper, &oper_cap, oper_count, sizeof(TokenType));
         oper[oper_count++] = p->current.type; // запомнили какой это оператор
         p->current = lexer_next(&p->lx); // съели
+        skip_linebreak(p); // перевод строки сразу после "&&"/"||" ничего не значит
 
         items = ensure_capacity(items, &items_cap, items_count, sizeof(Node *));
         items[items_count++] = parse_pipeline(p);
@@ -338,8 +356,8 @@ static Node *parse_list(Parser *p){ //разбираем list: and_or , { (";"|"
 
     items[items_count++] = parse_and_or(p); // первый and_or
 
-    while (p->current.type == TOKEN_SEMI || p->current.type == TOKEN_AND) {
-        char sep = (p->current.type == TOKEN_SEMI) ? ';' : '&'; // если semi то точка с запятой, иначе амперсант
+    while (p->current.type == TOKEN_SEMI || p->current.type == TOKEN_AND || p->current.type == TOKEN_NEWLINE) {
+        char sep = (p->current.type == TOKEN_AND) ? '&' : ';'; // амперсант - фон, semi и перевод строки - просто последовательно
         p->current = lexer_next(&p->lx); // съели разделитель
 
         razdelit = ensure_capacity(razdelit, &razdelit_cap, razdelit_count, sizeof(char));
@@ -367,11 +385,27 @@ static Node *parse_list(Parser *p){ //разбираем list: and_or , { (";"|"
 }
 
 Node *parser_parse(Parser *p){ // разбирает строку целиком, возвращает корень дерева
+    skip_linebreak(p); // input = linebreak list? - ведущие пустые строки ни на что не влияют
+    if (p->current.type == TOKEN_EOF) { // пустая строка, пробелы или один комментарий - это не ошибка, а просто ничего не делать
+        Node *empty = malloc(sizeof(Node));
+        empty->type = NODE_LIST;
+        empty->soderzhimoe.list.items = NULL;
+        empty->soderzhimoe.list.razdelit = NULL;
+        empty->soderzhimoe.list.count = 0;
+        return empty;
+    }
     Node *root = parse_list(p);
-    if (!p->error && p->current.type != TOKEN_EOF) {
+
+    if (!p->error && p->lx.incomplete) { // где-то внутри лексер уперся в конец буфера (кавычка/экранирование). нужна еще строка
+        p->incomplete = 1;
+    }
+    // parse_list мог закончиться раньше конца строки (например "echo hi)" - лишняя ')' просто
+    // осталась бы текущим токеном и молча игнорировалась). ошибок не было, но мы не на EOF -
+    // значит, в конце остался мусор, которого не ждали
+    if (!p->error && !p->incomplete && p->current.type != TOKEN_EOF) {
         syntax_error(p, "лишние символы в конце команды");
     }
-    if (p->error) { // при ошибке отдаём NULL
+    if (p->error || p->incomplete) { // при ошибке или незаконченной команде отдаём NULL, а не частично собранное дерево с заглушками
         node_free(root);
         lexer_free_token(&p->current); // непотребленный токен тоже может держать память (если это WORD)
         return NULL;

@@ -1,7 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "lexer.h"
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,11 +20,6 @@ static Token make_token(TokenType type, char *text) // собирает токе
     return tok;
 }
 
-static void lexer_error(const char *msg) // печатает ошибку сразу на месте
-{
-    fprintf(stderr, "mysh: %s\n", msg);
-}
-
 static void ensure_capacity(char **buf, size_t *cap, size_t i) // растим буфер при нехватке места
 {
     if (i == *cap) {
@@ -38,8 +32,8 @@ static int scan_single_quoted(Lexer *lx, char **buf, size_t *cap, size_t *i) // 
 {
     lx->pos++; // пропуск открывающей кавычки
     while (lx->line[lx->pos] != '\'') {
-        if (lx->line[lx->pos] == '\0') {
-            lexer_error("lexer: незакрытая кавычка '");
+        if (lx->line[lx->pos] == '\0') { // кавычка не закрыта, может закроется в следующей строке
+            lx->incomplete = 1;
             return -1;
         }
         ensure_capacity(buf, cap, *i);
@@ -55,8 +49,8 @@ static int scan_double_quoted(Lexer *lx, char **buf, size_t *cap, size_t *i) // 
 {
     lx->pos++; // пропуск открывающей кавычки
     while (lx->line[lx->pos] != '"') {
-        if (lx->line[lx->pos] == '\0') {
-            lexer_error("lexer: незакрытая кавычка \"");
+        if (lx->line[lx->pos] == '\0') { // кавычка не закрыта, может закроется в следующей строке
+            lx->incomplete = 1;
             return -1;
         }
         if (lx->line[lx->pos] == '\\' && lx->line[lx->pos + 1] == '\n') {
@@ -81,9 +75,13 @@ static int scan_plain_char(Lexer *lx, char **buf, size_t *cap, size_t *i) // р�
 {
     if (lx->line[lx->pos] == '\\') {
         lx->pos++; // проверка экранирования
-        if (lx->line[lx->pos] == '\0') { // проверка на конец строки после слеша
-            lexer_error("lexer: висящий '\\' в конце строки");
+        if (lx->line[lx->pos] == '\0') { // слеш в самом конце это перенос строки, допишут следующей строкой
+            lx->incomplete = 1;
             return -1;
+        }
+        if (lx->line[lx->pos] == '\n') { // "\" и перевод строки исчезают целиком, слово ими не прерывается
+            lx->pos++;
+            return 0;
         }
     }
     ensure_capacity(buf, cap, *i);
@@ -102,6 +100,7 @@ static Token scan_word(Lexer *lx) // разбор слова целиком, с�
     while (lx->line[lx->pos] != '\0' && //главная проверка слова
            lx->line[lx->pos] != ' ' &&
            lx->line[lx->pos] != '\t' &&
+           lx->line[lx->pos] != '\n' &&
            !is_operator_char(lx->line[lx->pos])) {
         int rc;
 
@@ -199,6 +198,7 @@ void lexer_init(Lexer *lx, const char *line) // обнуление лексер�
 {
     lx->line = line;
     lx->pos = 0;
+    lx->incomplete = 0;
 }
 
 void lexer_free_token(Token *tok) // обнуление токена
@@ -215,6 +215,11 @@ Token lexer_next(Lexer *lx) // сама функция проверки. Сде�
         return make_token(TOKEN_EOF, NULL);
     }
 
+    if (lx->line[lx->pos] == '\n') { // перевод строки вне кавычек. своя лексема, грамматика сама решает что с ней делать
+        lx->pos++;
+        return make_token(TOKEN_NEWLINE, NULL);
+    }
+
     if (is_operator_char(lx->line[lx->pos])) {
         return scan_operator(lx);
     }
@@ -224,4 +229,4 @@ Token lexer_next(Lexer *lx) // сама функция проверки. Сде�
     }
 
     return scan_word(lx);
-}
+} 

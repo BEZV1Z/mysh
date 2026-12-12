@@ -12,14 +12,15 @@
 #include <string.h>
 #include <unistd.h>
 
-static char *read_line(FILE *stream){ // читает строку любой длины, сама повторяет при eintr
+static char *read_line(FILE *stream) // читает строку любой длины, сама повторяет при EINTR
+{
     char *buf = NULL;
     size_t cap = 0;
 
     for (;;) {
         errno = 0;
         if (getline(&buf, &cap, stream) == -1) {
-            if (errno == EINTR) { clearerr(stream); continue; } // прервано сигналом: это не eof, читаем заново
+            if (errno == EINTR) { clearerr(stream); continue; } // прервано сигналом - это не eof, читаем заново
             free(buf);
             return NULL;
         }
@@ -31,7 +32,8 @@ static char *read_line(FILE *stream){ // читает строку любой д
 }
 
 // минимальный prompt по тз: абсолютный путь текущего каталога + "$ "
-static char *build_prompt(void){
+static char *build_prompt(void)
+{
     size_t cap = 256;
     char *cwd = malloc(cap);
     while (getcwd(cwd, cap) == NULL) {
@@ -45,7 +47,8 @@ static char *build_prompt(void){
     return cwd;
 }
 
-static const char *type_name(TokenType t){ // имя типа токена для --dump-tokens
+static const char *type_name(TokenType t) // имя типа токена для --dump-tokens
+{
     switch (t) {
     case TOKEN_WORD: return "WORD";
     case TOKEN_PIPE: return "PIPE";
@@ -62,13 +65,15 @@ static const char *type_name(TokenType t){ // имя типа токена дл�
     case TOKEN_DGREAT: return "DGREAT";
     case TOKEN_AND_GREAT: return "AND_GREAT";
     case TOKEN_AND_DGREAT: return "AND_DGREAT";
+    case TOKEN_NEWLINE: return "NEWLINE";
     case TOKEN_EOF: return "EOF";
     case TOKEN_ERROR: return "ERROR";
     }
     return "?";
 }
 
-static void dump_tokens_line(const char *line){ // печатает все лексемы одной строки
+static void dump_tokens_line(const char *line) // печатает все лексемы одной строки
+{
     Lexer lx;
     lexer_init(&lx, line);
     for (;;) {
@@ -81,7 +86,8 @@ static void dump_tokens_line(const char *line){ // печатает все ле�
     }
 }
 
-static int run_dump_tokens(void){ // --dump-tokens: читает stdin построчно, печатает лексемы, выходит
+static int run_dump_tokens(void) // --dump-tokens: читает stdin построчно, печатает лексемы, выходит
+{
     char *line;
     while ((line = read_line(stdin)) != NULL) {
         dump_tokens_line(line);
@@ -90,7 +96,8 @@ static int run_dump_tokens(void){ // --dump-tokens: читает stdin пост�
     return 0;
 }
 
-static int run_dump_ast(void){ // --dump-ast: читает stdin построчно, печатает дерево, выходит
+static int run_dump_ast(void) // --dump-ast: читает stdin построчно, печатает дерево, выходит
+{
     char *line;
     int last_status = 0;
     while ((line = read_line(stdin)) != NULL) {
@@ -98,7 +105,7 @@ static int run_dump_ast(void){ // --dump-ast: читает stdin построч�
         parser_init(&p, line);
         Node *tree = parser_parse(&p);
         if (tree == NULL) {
-            last_status = 2; // синтаксическая ошибка. сообщение уже напечатал парсер
+            last_status = 2; // синтаксическая ошибка - сообщение уже напечатал парсер
         } else {
             node_print(tree, 0);
             node_free(tree);
@@ -109,7 +116,8 @@ static int run_dump_ast(void){ // --dump-ast: читает stdin построч�
 }
 
 // разбирает и исполняет одну строку. last_status нужен команде exit без аргумента
-static int run_line(const char *line, int last_status){
+static int run_line(const char *line, int last_status)
+{
     jobs_update(); // отрапортовать про фоновые задания, которые завершились пока читали ввод
 
     Parser p;
@@ -125,7 +133,63 @@ static int run_line(const char *line, int last_status){
     return status;
 }
 
-static int run_interactive(void){
+// читает еще одну строку для продолжения незаконченной команды.
+// в интерактивном режиме - вторичное приглашение "> ", в неинтерактивном - без приглашения
+static char *read_continuation_line(void)
+{
+    if (mysh_interactive) return line_edit_read("> ");
+    return read_line(stdin);
+}
+
+// разбирает и исполняет команду, при необходимости дочитывая еще строки (переносы, кавычки, скобки).
+// first_line - в нашем владении, функция сама его освобождает
+static int run_command(char *first_line, int last_status)
+{
+    jobs_update();
+
+    char *text = first_line;
+
+    for (;;) {
+        Parser p;
+        parser_init(&p, text);
+        Node *tree = parser_parse(&p);
+
+        if (tree != NULL) {
+            int status = execute(tree, last_status);
+            node_free(tree);
+            free(text);
+            return status;
+        }
+
+        if (p.incomplete) { // команда еще не дописана - читаем продолжение
+            char *more = read_continuation_line();
+            if (more == NULL) { // ввод кончился, а команда так и не закрылась - это уже настоящая ошибка
+                fprintf(stderr, "mysh: синтаксическая ошибка: неожиданный конец ввода\n");
+                free(text);
+                if (!mysh_interactive) exit(2);
+                return 2;
+            }
+            size_t len1 = strlen(text), len2 = strlen(more);
+            char *joined = malloc(len1 + 1 + len2 + 1);
+            memcpy(joined, text, len1);
+            joined[len1] = '\n';
+            memcpy(joined + len1 + 1, more, len2);
+            joined[len1 + 1 + len2] = '\0';
+            free(text);
+            free(more);
+            text = joined;
+            continue;
+        }
+
+        // настоящая синтаксическая ошибка, диагностику уже напечатал парсер
+        free(text);
+        if (!mysh_interactive) exit(2);
+        return 2;
+    }
+}
+
+static int run_interactive(void)
+{
     shell_init_signals();
     int last_status = 0;
 
@@ -139,23 +203,23 @@ static int run_interactive(void){
             break; // сюда не дойдем - в этой ветке mysh_exit_or_warn сам вызывает exit()
         }
 
-        last_status = run_line(line, last_status);
-        free(line);
+        last_status = run_command(line, last_status);
     }
     return last_status;
 }
 
-static int run_noninteractive(void){ // ввод из файла или канала (mysh < файл)
+static int run_noninteractive(void) // ввод из файла или канала (mysh < файл)
+{
     int last_status = 0;
     char *line;
     while ((line = read_line(stdin)) != NULL) {
-        last_status = run_line(line, last_status);
-        free(line);
+        last_status = run_command(line, last_status);
     }
     return last_status;
 }
 
-int main(int argc, char **argv){
+int main(int argc, char **argv)
+{
     jobs_init();
     mysh_interactive = isatty(STDIN_FILENO);
 
