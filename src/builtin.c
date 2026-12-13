@@ -31,7 +31,8 @@ static int builtin_cd(char **words, int last_status) // cd команда
     }
 
     if (chdir(target) != 0) { // пытаемся реально перейти. chdir меняет директорию ЭТОГО процесса
-        fprintf(stderr, "mysh: cd: %s: %s\n", target, strerror(errno)); // формат по тз: сообщение системного вызова через strerror
+        fprintf(stderr, "mysh: cd: %s: %s\n", target,
+                strerror(errno)); // формат по тз: сообщение системного вызова через strerror
         return 1;
     }
 
@@ -84,20 +85,22 @@ static int builtin_echo(char **words, int last_status) // echo команда
     return 0;
 }
 
-static int builtin_umask(char **words, int last_status) // umask команда, выставляет или печатает маску прав по умолчанию
+static int builtin_umask(char **words,
+                         int last_status) // umask команда, выставляет или печатает маску прав по умолчанию
 {
     (void)last_status;
 
     if (words[1] == NULL) { // без аргумента - просто показать текущую маску
-        mode_t old = umask(0);// umask меняет маску и возвращает старую - другого способа её узнать нет
-        umask(old);// поэтому сразу возвращаем её назад, как будто и не трогали
-        printf("%04o\n", old);//печатаем в привычном восьмеричном виде, например 0022
+        mode_t old = umask(0); // umask меняет маску и возвращает старую - другого способа её узнать нет
+        umask(old); // поэтому сразу возвращаем её назад, как будто и не трогали
+        printf("%04o\n", old); // печатаем в привычном восьмеричном виде, например 0022
         return 0;
     }
 
     char *end;
-    long val = strtol(words[1], &end, 8); // маска всегда восьмеричная 
-    if (*end != '\0' || val < 0 || val > 0777) { // после числа должен быть конец строки, иначе это не чистое восьмеричное число
+    long val = strtol(words[1], &end, 8); // маска всегда восьмеричная
+    if (*end != '\0' || val < 0 ||
+        val > 0777) { // после числа должен быть конец строки, иначе это не чистое восьмеричное число
         fprintf(stderr, "mysh: umask: %s: некорректная маска\n", words[1]);
         return 1;
     }
@@ -118,24 +121,27 @@ static int builtin_jobs(char **words, int last_status) // jobs команда, �
     Job *prev = jobs_previous(); // для маркера "-"
 
     for (size_t i = 0; i < count; i++) {
-        const char *state = (list[i].state == JOB_STOPPED) ? "Stopped" : "Running"; // Done сюда не долетает. jobs_update сам убирает завершенные
+        const char *state = (list[i].state == JOB_STOPPED)
+                                ? "Stopped"
+                                : "Running"; // Done сюда не долетает. jobs_update сам убирает завершенные
         char marker = ' ';
-        if (cur != NULL && list[i].id == cur->id) marker = '+';
-        else if (prev != NULL && list[i].id == prev->id) marker = '-';
+        if (cur != NULL && list[i].id == cur->id)
+            marker = '+';
+        else if (prev != NULL && list[i].id == prev->id)
+            marker = '-';
         printf("[%d]%c %s\t%s\n", list[i].id, marker, state, list[i].cmdline);
     }
     return 0;
 }
 
-static int status_to_code(int status){ // тот же расчет, что и в executor.c
+static int status_to_code(int status) { // тот же расчет, что и в executor.c
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
     return 1;
 }
 
 // находит задание по спецификатору: "%2"/"2", "%+"/"+", "%-"/"-". без аргумента - текущее задание
-static Job *resolve_job_spec(const char *spec)
-{
+static Job *resolve_job_spec(const char *spec) {
     if (spec == NULL) return jobs_current();
     if (spec[0] == '%') spec++; // % необязателен
 
@@ -148,7 +154,7 @@ static Job *resolve_job_spec(const char *spec)
     return jobs_find((int)id);
 }
 
-static int builtin_fg(char **words, int last_status){ // fg команда, переводит задание на передний план
+static int builtin_fg(char **words, int last_status) { // fg команда, переводит задание на передний план
     (void)last_status;
     if (!isatty(STDIN_FILENO) || getpid() != mysh_shell_pid) { // неинтерактивный режим - управление заданиями отключено
         fprintf(stderr, "mysh: fg: нет управления заданиями\n");
@@ -156,8 +162,10 @@ static int builtin_fg(char **words, int last_status){ // fg команда, пе
     }
     Job *job = resolve_job_spec(words[1]);
     if (job == NULL) {
-        if (words[1] == NULL) fprintf(stderr, "mysh: fg: нет текущего задания\n");
-        else fprintf(stderr, "mysh: fg: %s: нет такого задания\n", words[1]);
+        if (words[1] == NULL)
+            fprintf(stderr, "mysh: fg: нет текущего задания\n");
+        else
+            fprintf(stderr, "mysh: fg: %s: нет такого задания\n", words[1]);
         return 1;
     }
     jobs_touch(job->id); // стало текущим
@@ -194,7 +202,7 @@ static int builtin_fg(char **words, int last_status){ // fg команда, пе
     return final_status;
 }
 
-static int builtin_bg(char **words, int last_status){ // bg команда, продолжает остановленное задание в фоне
+static int builtin_bg(char **words, int last_status) { // bg команда, продолжает остановленное задание в фоне
     (void)last_status;
 
     if (!isatty(STDIN_FILENO) || getpid() != mysh_shell_pid) { // неинтерактивный режим - управление заданиями отключено
@@ -204,8 +212,10 @@ static int builtin_bg(char **words, int last_status){ // bg команда, пр
 
     Job *job = resolve_job_spec(words[1]);
     if (job == NULL) {
-        if (words[1] == NULL) fprintf(stderr, "mysh: bg: нет текущего задания\n");
-        else fprintf(stderr, "mysh: bg: %s: нет такого задания\n", words[1]);
+        if (words[1] == NULL)
+            fprintf(stderr, "mysh: bg: нет текущего задания\n");
+        else
+            fprintf(stderr, "mysh: bg: %s: нет такого задания\n", words[1]);
         return 1;
     }
 
@@ -217,21 +227,22 @@ static int builtin_bg(char **words, int last_status){ // bg команда, пр
 }
 
 // переводит имя/номер сигнала в номер. понимает "9", "TERM", "SIGTERM". -1 если не разобрали
-static int parse_signal(const char *s){
+static int parse_signal(const char *s) {
     char *end;
     long n = strtol(s, &end, 10);
     if (*end == '\0') return (int)n; // просто число
 
     if (strncmp(s, "SIG", 3) == 0) s += 3; // префикс sig необязателен
 
-    static const struct { const char *name; int sig; } table[] = {
-        {"HUP", SIGHUP}, {"INT", SIGINT}, {"QUIT", SIGQUIT},
-        {"ILL", SIGILL}, {"TRAP", SIGTRAP}, {"ABRT", SIGABRT},
-        {"BUS", SIGBUS}, {"FPE", SIGFPE}, {"KILL", SIGKILL},
-        {"USR1", SIGUSR1}, {"SEGV", SIGSEGV}, {"USR2", SIGUSR2},
-        {"PIPE", SIGPIPE}, {"ALRM", SIGALRM}, {"TERM", SIGTERM},
-        {"CHLD", SIGCHLD}, {"CONT", SIGCONT}, {"STOP", SIGSTOP},
-        {"TSTP", SIGTSTP}, {"TTIN", SIGTTIN}, {"TTOU", SIGTTOU},
+    static const struct {
+        const char *name;
+        int sig;
+    } table[] = {
+        {"HUP", SIGHUP},   {"INT", SIGINT},   {"QUIT", SIGQUIT}, {"ILL", SIGILL},   {"TRAP", SIGTRAP},
+        {"ABRT", SIGABRT}, {"BUS", SIGBUS},   {"FPE", SIGFPE},   {"KILL", SIGKILL}, {"USR1", SIGUSR1},
+        {"SEGV", SIGSEGV}, {"USR2", SIGUSR2}, {"PIPE", SIGPIPE}, {"ALRM", SIGALRM}, {"TERM", SIGTERM},
+        {"CHLD", SIGCHLD}, {"CONT", SIGCONT}, {"STOP", SIGSTOP}, {"TSTP", SIGTSTP}, {"TTIN", SIGTTIN},
+        {"TTOU", SIGTTOU},
     };
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
         if (strcmp(s, table[i].name) == 0) return table[i].sig;
@@ -239,42 +250,68 @@ static int parse_signal(const char *s){
     return -1;
 }
 
-static int builtin_kill(char **words, int last_status){ // kill команда, шлет сигнал процессу или заданию
+static int builtin_kill(char **words, int last_status) { // kill команда, шлет сигнал процессу или заданию
     (void)last_status;
 
     int sig = SIGTERM; // дефолт по тз
     size_t i = 1;
 
     if (words[i] != NULL && strcmp(words[i], "-s") == 0) { // форма "-s СИГНАЛ"
-        if (words[i + 1] == NULL) { fprintf(stderr, "mysh: kill: -s: нужен сигнал\n"); return 1; }
+        if (words[i + 1] == NULL) {
+            fprintf(stderr, "mysh: kill: -s: нужен сигнал\n");
+            return 1;
+        }
         sig = parse_signal(words[i + 1]);
-        if (sig == -1) { fprintf(stderr, "mysh: kill: %s: неизвестный сигнал\n", words[i + 1]); return 1; }
+        if (sig == -1) {
+            fprintf(stderr, "mysh: kill: %s: неизвестный сигнал\n", words[i + 1]);
+            return 1;
+        }
         i += 2;
     } else if (words[i] != NULL && words[i][0] == '-' && words[i][1] != '\0') { // форма "-СИГНАЛ"
         sig = parse_signal(words[i] + 1);
-        if (sig == -1) { fprintf(stderr, "mysh: kill: %s: неизвестный сигнал\n", words[i]); return 1; }
+        if (sig == -1) {
+            fprintf(stderr, "mysh: kill: %s: неизвестный сигнал\n", words[i]);
+            return 1;
+        }
         i += 1;
     }
 
-    if (words[i] == NULL) { fprintf(stderr, "mysh: kill: нужна цель\n"); return 1; }
+    if (words[i] == NULL) {
+        fprintf(stderr, "mysh: kill: нужна цель\n");
+        return 1;
+    }
 
     int ok = 1;
     for (; words[i] != NULL; i++) {
         if (words[i][0] == '%') { // спецификатор задания. шлем всей группе
             Job *job = resolve_job_spec(words[i]);
-            if (job == NULL) { fprintf(stderr, "mysh: kill: %s: нет такого задания\n", words[i]); ok = 0; continue; }
-            if (kill(-job->pgid, sig) == -1) { fprintf(stderr, "mysh: kill: %s: %s\n", words[i], strerror(errno)); ok = 0; }
+            if (job == NULL) {
+                fprintf(stderr, "mysh: kill: %s: нет такого задания\n", words[i]);
+                ok = 0;
+                continue;
+            }
+            if (kill(-job->pgid, sig) == -1) {
+                fprintf(stderr, "mysh: kill: %s: %s\n", words[i], strerror(errno));
+                ok = 0;
+            }
         } else { // голый pid
             char *end;
             long pid = strtol(words[i], &end, 10);
-            if (*end != '\0') { fprintf(stderr, "mysh: kill: %s: некорректный pid\n", words[i]); ok = 0; continue; }
-            if (kill((pid_t)pid, sig) == -1) { fprintf(stderr, "mysh: kill: %s: %s\n", words[i], strerror(errno)); ok = 0; }
+            if (*end != '\0') {
+                fprintf(stderr, "mysh: kill: %s: некорректный pid\n", words[i]);
+                ok = 0;
+                continue;
+            }
+            if (kill((pid_t)pid, sig) == -1) {
+                fprintf(stderr, "mysh: kill: %s: %s\n", words[i], strerror(errno));
+                ok = 0;
+            }
         }
     }
     return ok ? 0 : 1;
 }
 
-static int builtin_wait(char **words, int last_status){ // wait команда. ждет фоновые задания
+static int builtin_wait(char **words, int last_status) { // wait команда. ждет фоновые задания
     (void)last_status;
 
     if (words[1] == NULL) { // без аргумента - все фоновые задания
@@ -292,12 +329,18 @@ static int builtin_wait(char **words, int last_status){ // wait команда. 
 
     if (words[1][0] == '%') { // конкретное задание
         Job *job = resolve_job_spec(words[1]);
-        if (job == NULL) { fprintf(stderr, "mysh: wait: %s: нет такого задания\n", words[1]); return 1; }
+        if (job == NULL) {
+            fprintf(stderr, "mysh: wait: %s: нет такого задания\n", words[1]);
+            return 1;
+        }
         int id = job->id;
         int final_status = 0;
         for (size_t i = 0; i < job->pids_count; i++) {
             int status;
-            if (mysh_waitpid(job->pids[i], &status, 0) == -1) { perror("mysh: waitpid"); continue; }
+            if (mysh_waitpid(job->pids[i], &status, 0) == -1) {
+                perror("mysh: waitpid");
+                continue;
+            }
             if (i == job->pids_count - 1) final_status = status_to_code(status);
         }
         jobs_remove(id);
@@ -306,9 +349,15 @@ static int builtin_wait(char **words, int last_status){ // wait команда. 
 
     char *end; // голый pid
     long pid = strtol(words[1], &end, 10);
-    if (*end != '\0' || pid <= 0) { fprintf(stderr, "mysh: wait: %s: некорректный pid\n", words[1]); return 1; }
+    if (*end != '\0' || pid <= 0) {
+        fprintf(stderr, "mysh: wait: %s: некорректный pid\n", words[1]);
+        return 1;
+    }
     int status;
-    if (mysh_waitpid((pid_t)pid, &status, 0) == -1) { fprintf(stderr, "mysh: wait: %s: %s\n", words[1], strerror(errno)); return 1; }
+    if (mysh_waitpid((pid_t)pid, &status, 0) == -1) {
+        fprintf(stderr, "mysh: wait: %s: %s\n", words[1], strerror(errno));
+        return 1;
+    }
     return status_to_code(status);
 }
 
@@ -318,8 +367,10 @@ static int builtin_disown(char **words, int last_status) // disown команд�
 
     Job *job = resolve_job_spec(words[1]);
     if (job == NULL) {
-        if (words[1] == NULL) fprintf(stderr, "mysh: disown: нет текущего задания\n");
-        else fprintf(stderr, "mysh: disown: %s: нет такого задания\n", words[1]);
+        if (words[1] == NULL)
+            fprintf(stderr, "mysh: disown: нет текущего задания\n");
+        else
+            fprintf(stderr, "mysh: disown: %s: нет такого задания\n", words[1]);
         return 1;
     }
     jobs_remove(job->id); // сами процессы продолжают работу, просто больше не наши задания
@@ -358,7 +409,10 @@ int mysh_exit_or_warn(int code) // общая логика для exit и Ctrl-D
 
     int any_stopped = 0;
     for (size_t i = 0; i < count; i++) {
-        if (list[i].state == JOB_STOPPED) { any_stopped = 1; break; }
+        if (list[i].state == JOB_STOPPED) {
+            any_stopped = 1;
+            break;
+        }
     }
 
     if (any_stopped && !warned) { // первая попытка - только предупреждаем, не выходим
@@ -391,26 +445,17 @@ static int builtin_exit(char **words, int last_status) // exit команда
 }
 
 typedef struct { // завел таблицу имя-команда
-    const char *name; //имя команды как его пишет пользователь
-    BuiltinFunc fn; //функция, которая её выполнит
+    const char *name; // имя команды как его пишет пользователь
+    BuiltinFunc fn; // функция, которая её выполнит
 } BuiltinEntry;
 
 static const BuiltinEntry builtins[] = {
-    {"cd",    builtin_cd},
-    {"pwd",   builtin_pwd},
-    {"echo",  builtin_echo},
-    {"umask", builtin_umask},
-    {"jobs",  builtin_jobs},
-    {"fg",    builtin_fg},
-    {"bg",    builtin_bg},
-    {"kill",  builtin_kill},
-    {"wait",  builtin_wait},
-    {"disown",builtin_disown},
-    {"help",  builtin_help},
-    {"exit",  builtin_exit},
+    {"cd", builtin_cd},     {"pwd", builtin_pwd},       {"echo", builtin_echo}, {"umask", builtin_umask},
+    {"jobs", builtin_jobs}, {"fg", builtin_fg},         {"bg", builtin_bg},     {"kill", builtin_kill},
+    {"wait", builtin_wait}, {"disown", builtin_disown}, {"help", builtin_help}, {"exit", builtin_exit},
 };
 
-BuiltinFunc builtin_lookup(const char *name){
+BuiltinFunc builtin_lookup(const char *name) {
     size_t count = sizeof(builtins) / sizeof(builtins[0]); // сколько элементов в массиве builtins
 
     for (size_t i = 0; i < count; i++) {

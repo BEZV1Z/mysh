@@ -14,12 +14,12 @@ static void sigint_handler(int signo) // ловит Ctrl-C
     (void)signo;
     int saved_errno = errno; // не портим errno прерванного кода
     mysh_sigint_received = 1;
-    write(STDOUT_FILENO, "\n", 1);
+    ssize_t wr = write(STDOUT_FILENO, "\n", 1);
+    (void)wr; // ошибку вывода в обработчике сигнала все равно не обработать
     errno = saved_errno;
 }
 
-void shell_init_signals(void)
-{
+void shell_init_signals(void) {
     pid_t pid = getpid();
     mysh_shell_pid = pid; // запомнили себя
 
@@ -39,8 +39,7 @@ void shell_init_signals(void)
     signal(SIGINT, sigint_handler); // не игнорируем и не дефолт - свой обработчик
 }
 
-void child_reset_signals(void)
-{
+void child_reset_signals(void) {
     // возвращаем дефолт - потомку эти сигналы нужны живыми
     signal(SIGQUIT, SIG_DFL);
     signal(SIGTSTP, SIG_DFL);
@@ -49,7 +48,7 @@ void child_reset_signals(void)
     signal(SIGINT, SIG_DFL);
 }
 
-pid_t mysh_waitpid(pid_t pid, int *status, int options){
+pid_t mysh_waitpid(pid_t pid, int *status, int options) {
     pid_t r;
     do {
         r = waitpid(pid, status, options); // если прервано сигналом - просто повторяем вызов

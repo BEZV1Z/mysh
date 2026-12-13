@@ -5,4 +5,4 @@
 
 int apply_redirection(const Perenapravlenie *r); // открывает файл и подключает его через dup2
 
-#endif 
+#endif

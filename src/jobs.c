@@ -7,31 +7,31 @@
 #define MYSH_MAX_JOBS 64 // фиксированный размер таблицы
 
 typedef struct {
-    int used;// 0 = слот свободен, 1 = занят
-    Job job;//то что видно наружу
-    size_t exited_count;// сколько процессов из этого задания уже реально завершились
+    int used; // 0 = слот свободен, 1 = занят
+    Job job; // то что видно наружу
+    size_t exited_count; // сколько процессов из этого задания уже реально завершились
 } JobSlot;
 
 static JobSlot table[MYSH_MAX_JOBS]; // завели таблицу через массив
 static unsigned long next_seq = 1; // счетчик для seq, растет всегда, не переиспользуется
 
-void jobs_init(void){ // обходим все 64 слота и помечаем каждый свободным
+void jobs_init(void) { // обходим все 64 слота и помечаем каждый свободным
     for (size_t i = 0; i < MYSH_MAX_JOBS; i++) {
         table[i].used = 0;
     }
 }
 
-void jobs_shutdown(void){ // обходим все слоты, но теперь освобождаем каждый занятый слот
+void jobs_shutdown(void) { // обходим все слоты, но теперь освобождаем каждый занятый слот
     for (size_t i = 0; i < MYSH_MAX_JOBS; i++) {
-        if (table[i].used){
+        if (table[i].used) {
             free(table[i].job.pids); // список pids
-            free(table[i].job.cmdline); //текст команды
+            free(table[i].job.cmdline); // текст команды
             table[i].used = 0;
         }
     }
 }
 
-int jobs_add(pid_t pgid, pid_t *pids, size_t pids_count, const char *cmdline){
+int jobs_add(pid_t pgid, pid_t *pids, size_t pids_count, const char *cmdline) {
     for (size_t i = 0; i < MYSH_MAX_JOBS; i++) {
         if (table[i].used) continue; // ищем первый свободный слот
         table[i].used = 1;
@@ -40,7 +40,8 @@ int jobs_add(pid_t pgid, pid_t *pids, size_t pids_count, const char *cmdline){
         table[i].job.pgid = pgid;
         table[i].job.pids_count = pids_count; // просто скопировали переданные значения как есть
         table[i].job.pids = malloc(pids_count * sizeof(pid_t)); // своя копия массива pid
-        memcpy(table[i].job.pids, pids, pids_count * sizeof(pid_t)); // копируем туда содержимое массива, который нам передали
+        memcpy(table[i].job.pids, pids,
+               pids_count * sizeof(pid_t)); // копируем туда содержимое массива, который нам передали
         size_t len = strlen(cmdline); // записали длину строки
         table[i].job.cmdline = malloc(len + 1); // своя копия строки команды
         memcpy(table[i].job.cmdline, cmdline, len + 1); // +1 чтобы записать и '\0'
@@ -53,41 +54,44 @@ int jobs_add(pid_t pgid, pid_t *pids, size_t pids_count, const char *cmdline){
     return -1;
 }
 
-Job *jobs_find(int id){
+Job *jobs_find(int id) {
     if (id < 1 || id > MYSH_MAX_JOBS) return NULL; // проверили что номер вообще в допустимом диапазоне 1-64
-    JobSlot *slot = &table[id - 1]; //иначе берем адрес этого элемента и кладем в локальную переменную-указатель
-    if (!slot->used) return NULL; //если НЕ используется (пустой) считать его реальным заданием нельзя и вернем 0
+    JobSlot *slot = &table[id - 1]; // иначе берем адрес этого элемента и кладем в локальную переменную-указатель
+    if (!slot->used) return NULL; // если НЕ используется (пустой) считать его реальным заданием нельзя и вернем 0
     return &slot->job;
 }
 
-void jobs_remove(int id){
-    if (id < 1 || id > MYSH_MAX_JOBS) return; 
+void jobs_remove(int id) {
+    if (id < 1 || id > MYSH_MAX_JOBS) return;
     JobSlot *slot = &table[id - 1];
     if (!slot->used) return;
     free(slot->job.pids);
-    free(slot->job.cmdline); //освободили детей и строку
+    free(slot->job.cmdline); // освободили детей и строку
     slot->used = 0;
 }
 
-static JobSlot *find_slot_by_pid(pid_t pid){ // ВНУТРЕННЯЯ ФУНКЦИЯ. Поиск процесса по детям
-    for (size_t i = 0; i < MYSH_MAX_JOBS; i++){ // проходимся по всей таблице
+static JobSlot *find_slot_by_pid(pid_t pid) { // ВНУТРЕННЯЯ ФУНКЦИЯ. Поиск процесса по детям
+    for (size_t i = 0; i < MYSH_MAX_JOBS; i++) { // проходимся по всей таблице
         if (!table[i].used) continue; // если процесс НЕ занят следующая итерация
-        for (size_t j = 0; j < table[i].job.pids_count; j++){ // проходимся по всем pid
+        for (size_t j = 0; j < table[i].job.pids_count; j++) { // проходимся по всем pid
             if (table[i].job.pids[j] == pid) return &table[i]; // нашли совпадение - вернули
         }
     }
     return NULL;
 }
 
-void jobs_update(void){
+void jobs_update(void) {
     int status;
-    pid_t pid; 
+    pid_t pid;
 
-    while ((pid = waitpid(-1, &status, WNOHANG | WUNTRACED | WCONTINUED)) > 0){ // -1=любой ребенок, whonang = не блокироваться, WUNTRACED и WCONTINUED = сообщать и про остановку и оживление
+    while ((pid = waitpid(-1, &status, WNOHANG | WUNTRACED | WCONTINUED)) >
+           0) { // -1=любой ребенок, whonang = не блокироваться, WUNTRACED и WCONTINUED = сообщать и про остановку и
+                // оживление
         JobSlot *slot = find_slot_by_pid(pid);
         if (slot == NULL) continue; // не наше фоновое задание - игнорируем
 
-        if (WIFEXITED(status) || WIFSIGNALED(status)){ // процесс закончился норм или процесс был убит сигналом. без разницы - он закончился
+        if (WIFEXITED(status) ||
+            WIFSIGNALED(status)) { // процесс закончился норм или процесс был убит сигналом. без разницы - он закончился
             slot->exited_count++; // увеличиваем счетчик
             if (slot->exited_count < slot->job.pids_count) continue; // в конвейере ещё не все умерли, продолжаем
 
@@ -102,7 +106,7 @@ void jobs_update(void){
     }
 }
 
-Job *jobs_list(size_t *out_count){
+Job *jobs_list(size_t *out_count) {
     static Job buf[MYSH_MAX_JOBS]; // плотная копия без дыр, только чтобы было удобно отдать наружу
     size_t n = 0;
     for (size_t i = 0; i < MYSH_MAX_JOBS; i++) {
@@ -112,7 +116,7 @@ Job *jobs_list(size_t *out_count){
     return buf;
 }
 
-Job *jobs_current(void){ // ищем максимальный seq среди занятых слотов
+Job *jobs_current(void) { // ищем максимальный seq среди занятых слотов
     JobSlot *best = NULL;
     for (size_t i = 0; i < MYSH_MAX_JOBS; i++) {
         if (!table[i].used) continue;
@@ -121,7 +125,7 @@ Job *jobs_current(void){ // ищем максимальный seq среди з�
     return best ? &best->job : NULL;
 }
 
-Job *jobs_previous(void){ // текущее исключаем, среди остальных снова ищем максимальный seq
+Job *jobs_previous(void) { // текущее исключаем, среди остальных снова ищем максимальный seq
     Job *cur = jobs_current();
     JobSlot *best = NULL;
     for (size_t i = 0; i < MYSH_MAX_JOBS; i++) {
@@ -132,7 +136,8 @@ Job *jobs_previous(void){ // текущее исключаем, среди ос�
     return best ? &best->job : NULL;
 }
 
-void jobs_touch(int id){ // находит задание по номеру через jobs_find, перезаписывает его seq на следующее значение счётчика next_seq
+void jobs_touch(int id) { // находит задание по номеру через jobs_find, перезаписывает его seq на следующее значение
+                          // счётчика next_seq
     Job *j = jobs_find(id);
     if (j != NULL) j->seq = next_seq++; // стало самым свежим - теперь это "+"
 }

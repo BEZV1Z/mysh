@@ -3,24 +3,24 @@
 #include <stddef.h>
 
 typedef enum {
-    TOKEN_WORD,       // слово: имя команды, аргумент, имя файла
-    TOKEN_PIPE,       // |
-    TOKEN_PIPE_AND,   // |&
-    TOKEN_AND,        // &
-    TOKEN_SEMI,       // ;
-    TOKEN_AND_AND,    // &&
-    TOKEN_OR_OR,      // ||
-    TOKEN_LPAREN,     // (
-    TOKEN_RPAREN,     // )
-    TOKEN_LESS,       // <
-    TOKEN_RDWR,       // <>
-    TOKEN_GREAT,      // >
-    TOKEN_DGREAT,     // >>
-    TOKEN_AND_GREAT,  // &>
+    TOKEN_WORD, // слово: имя команды, аргумент, имя файла
+    TOKEN_PIPE, // |
+    TOKEN_PIPE_AND, // |&
+    TOKEN_AND, // &
+    TOKEN_SEMI, // ;
+    TOKEN_AND_AND, // &&
+    TOKEN_OR_OR, // ||
+    TOKEN_LPAREN, // (
+    TOKEN_RPAREN, // )
+    TOKEN_LESS, // <
+    TOKEN_RDWR, // <>
+    TOKEN_GREAT, // >
+    TOKEN_DGREAT, // >>
+    TOKEN_AND_GREAT, // &>
     TOKEN_AND_DGREAT, // &>>
-    TOKEN_NEWLINE,    // перевод строки вне кавычек. разделитель списка как ';'
-    TOKEN_EOF,        // конец строки достигнут корректно
-    TOKEN_ERROR       // ошибка лексера (например, незакрытая кавычка)
+    TOKEN_NEWLINE, // перевод строки вне кавычек. разделитель списка как ';'
+    TOKEN_EOF, // конец строки достигнут корректно
+    TOKEN_ERROR // ошибка лексера (например, незакрытая кавычка)
 } TokenType;
 
 typedef struct { // то что лескер вернет наружу

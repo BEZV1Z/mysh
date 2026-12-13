@@ -11,7 +11,7 @@ typedef enum { // состояние задания по тз
 } JobState;
 
 typedef struct {
-    int id;// номер задания типа "[1]". Переиспользуется
+    int id; // номер задания типа "[1]". Переиспользуется
     pid_t pgid; // id группы процессов этого задания
     pid_t *pids; // список отдельных pid всех процессов в этом задании
     size_t pids_count; // колво
@@ -25,7 +25,7 @@ void jobs_init(void); // готовит таблицу к работе. вызы
 // кладет новое задание в таблицу и возвращает его номер (id)
 int jobs_add(pid_t pgid, pid_t *pids, size_t pids_count, const char *cmdline);
 
-Job *jobs_find(int id);// найти задание по номеру
+Job *jobs_find(int id); // найти задание по номеру
 void jobs_remove(int id); // убрать задание из таблицы целиком
 void jobs_update(void); // проверяет через waitpid не остановился или ожил ли кто-то из фоновых
 Job *jobs_list(size_t *out_count); // отдает список всех занятых заданий

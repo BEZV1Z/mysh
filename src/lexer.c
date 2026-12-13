@@ -8,8 +8,7 @@
 
 static int is_operator_char(char c) // проверка метасимволов
 {
-    return c == '|' || c == '&' || c == ';' ||
-           c == '(' || c == ')' || c == '<' || c == '>';
+    return c == '|' || c == '&' || c == ';' || c == '(' || c == ')' || c == '<' || c == '>';
 }
 
 static Token make_token(TokenType type, char *text) // собирает токен из типа и текста
@@ -57,9 +56,7 @@ static int scan_double_quoted(Lexer *lx, char **buf, size_t *cap, size_t *i) // 
             lx->pos += 2; // '\' и перевод строки исчезают целиком
             continue;
         }
-        if (lx->line[lx->pos] == '\\' &&
-            (lx->line[lx->pos + 1] == '"' ||
-             lx->line[lx->pos + 1] == '\\')) {
+        if (lx->line[lx->pos] == '\\' && (lx->line[lx->pos + 1] == '"' || lx->line[lx->pos + 1] == '\\')) {
             lx->pos++; // пропустили слеш со спецсимволами
         }
         ensure_capacity(buf, cap, *i);
@@ -71,7 +68,8 @@ static int scan_double_quoted(Lexer *lx, char **buf, size_t *cap, size_t *i) // 
     return 0;
 }
 
-static int scan_plain_char(Lexer *lx, char **buf, size_t *cap, size_t *i) // разбор символа вне кавычек. слеш экранирует следующий
+static int scan_plain_char(Lexer *lx, char **buf, size_t *cap,
+                           size_t *i) // разбор символа вне кавычек. слеш экранирует следующий
 {
     if (lx->line[lx->pos] == '\\') {
         lx->pos++; // проверка экранирования
@@ -97,10 +95,8 @@ static Token scan_word(Lexer *lx) // разбор слова целиком, с�
     size_t i = 0;
     char *buf = malloc(cap); // динамический буфер
 
-    while (lx->line[lx->pos] != '\0' && //главная проверка слова
-           lx->line[lx->pos] != ' ' &&
-           lx->line[lx->pos] != '\t' &&
-           lx->line[lx->pos] != '\n' &&
+    while (lx->line[lx->pos] != '\0' && // главная проверка слова
+           lx->line[lx->pos] != ' ' && lx->line[lx->pos] != '\t' && lx->line[lx->pos] != '\n' &&
            !is_operator_char(lx->line[lx->pos])) {
         int rc;
 
@@ -133,55 +129,55 @@ static void skip_whitespace(Lexer *lx) // пропуск пробелов и т�
 static Token scan_operator(Lexer *lx) // метасимволы
 {
     switch (lx->line[lx->pos]) {
-    case ';':
-        lx->pos++;
-        return make_token(TOKEN_SEMI, NULL);
-    case '(':
-        lx->pos++;
-        return make_token(TOKEN_LPAREN, NULL);
-    case ')':
-        lx->pos++;
-        return make_token(TOKEN_RPAREN, NULL);
-    case '<':
-        lx->pos++;
-        if (lx->line[lx->pos] == '>') { // <>
+        case ';':
             lx->pos++;
-            return make_token(TOKEN_RDWR, NULL);
-        }
-        return make_token(TOKEN_LESS, NULL);
-    case '|':
-        lx->pos++;
-        if (lx->line[lx->pos] == '|') {
+            return make_token(TOKEN_SEMI, NULL);
+        case '(':
             lx->pos++;
-            return make_token(TOKEN_OR_OR, NULL);
-        }
-        if (lx->line[lx->pos] == '&') { // |&
+            return make_token(TOKEN_LPAREN, NULL);
+        case ')':
             lx->pos++;
-            return make_token(TOKEN_PIPE_AND, NULL);
-        }
-        return make_token(TOKEN_PIPE, NULL);
-    case '&':
-        lx->pos++;
-        if (lx->line[lx->pos] == '&') {
+            return make_token(TOKEN_RPAREN, NULL);
+        case '<':
             lx->pos++;
-            return make_token(TOKEN_AND_AND, NULL);
-        }
-        if (lx->line[lx->pos] == '>') { // &> или &>>
+            if (lx->line[lx->pos] == '>') { // <>
+                lx->pos++;
+                return make_token(TOKEN_RDWR, NULL);
+            }
+            return make_token(TOKEN_LESS, NULL);
+        case '|':
+            lx->pos++;
+            if (lx->line[lx->pos] == '|') {
+                lx->pos++;
+                return make_token(TOKEN_OR_OR, NULL);
+            }
+            if (lx->line[lx->pos] == '&') { // |&
+                lx->pos++;
+                return make_token(TOKEN_PIPE_AND, NULL);
+            }
+            return make_token(TOKEN_PIPE, NULL);
+        case '&':
+            lx->pos++;
+            if (lx->line[lx->pos] == '&') {
+                lx->pos++;
+                return make_token(TOKEN_AND_AND, NULL);
+            }
+            if (lx->line[lx->pos] == '>') { // &> или &>>
+                lx->pos++;
+                if (lx->line[lx->pos] == '>') {
+                    lx->pos++;
+                    return make_token(TOKEN_AND_DGREAT, NULL);
+                }
+                return make_token(TOKEN_AND_GREAT, NULL);
+            }
+            return make_token(TOKEN_AND, NULL);
+        case '>':
             lx->pos++;
             if (lx->line[lx->pos] == '>') {
                 lx->pos++;
-                return make_token(TOKEN_AND_DGREAT, NULL);
+                return make_token(TOKEN_DGREAT, NULL);
             }
-            return make_token(TOKEN_AND_GREAT, NULL);
-        }
-        return make_token(TOKEN_AND, NULL);
-    case '>':
-        lx->pos++;
-        if (lx->line[lx->pos] == '>') {
-            lx->pos++;
-            return make_token(TOKEN_DGREAT, NULL);
-        }
-        return make_token(TOKEN_GREAT, NULL);
+            return make_token(TOKEN_GREAT, NULL);
     }
     return make_token(TOKEN_ERROR, NULL); // вызывается только для метасимволов
 }
@@ -215,7 +211,8 @@ Token lexer_next(Lexer *lx) // сама функция проверки. Сде�
         return make_token(TOKEN_EOF, NULL);
     }
 
-    if (lx->line[lx->pos] == '\n') { // перевод строки вне кавычек. своя лексема, грамматика сама решает что с ней делать
+    if (lx->line[lx->pos] ==
+        '\n') { // перевод строки вне кавычек. своя лексема, грамматика сама решает что с ней делать
         lx->pos++;
         return make_token(TOKEN_NEWLINE, NULL);
     }
@@ -229,4 +226,4 @@ Token lexer_next(Lexer *lx) // сама функция проверки. Сде�
     }
 
     return scan_word(lx);
-} 
+}

@@ -1,0 +1,14 @@
+# бинарник и объектники
+mysh
+src/*.o
+*.o
+
+# отладка
+*.dSYM/
+core
+
+# редакторы / ОС
+.vscode/
+.idea/
+*.swp
+.DS_Store

@@ -8,15 +8,13 @@
 #include <unistd.h>
 
 // рисует хвост строки после pos и возвращает курсор назад на pos - общий кусок для вставки/удаления
-static void redraw_tail(const char *buf, size_t pos, size_t len)
-{
+static void redraw_tail(const char *buf, size_t pos, size_t len) {
     fwrite(buf + pos, 1, len - pos, stdout);
     for (size_t i = pos; i < len; i++) putchar('\b');
     fflush(stdout);
 }
 
-char *line_edit_read(const char *prompt)
-{
+char *line_edit_read(const char *prompt) {
     struct termios orig, raw;
     if (tcgetattr(STDIN_FILENO, &orig) == -1) return NULL; // не терминал - сюда звать не должны были
 
@@ -41,7 +39,8 @@ char *line_edit_read(const char *prompt)
             if (errno == EINTR) {
                 if (mysh_sigint_received) { // Ctrl-C - бросаем строку, новое приглашение
                     mysh_sigint_received = 0; // перевод строки уже напечатал обработчик сигнала
-                    len = 0; pos = 0;
+                    len = 0;
+                    pos = 0;
                     fputs(prompt, stdout);
                     fflush(stdout);
                 }
@@ -49,10 +48,16 @@ char *line_edit_read(const char *prompt)
             }
             break; // реальная ошибка чтения
         }
-        if (n == 0) { eof = 1; break; } // настоящий eof потока (не терминал Ctrl-D - см. ниже)
+        if (n == 0) {
+            eof = 1;
+            break;
+        } // настоящий eof потока (не терминал Ctrl-D - см. ниже)
 
         if (c == 4) { // Ctrl-D
-            if (len == 0) { eof = 1; break; } // на пустой строке - это eof
+            if (len == 0) {
+                eof = 1;
+                break;
+            } // на пустой строке - это eof
             continue; // иначе просто игнорируем, не часть требуемого подмножества
         }
 
@@ -64,10 +69,12 @@ char *line_edit_read(const char *prompt)
         if (c == 127 || c == 8) { // Backspace (DEL или BS)
             if (pos > 0) {
                 memmove(buf + pos - 1, buf + pos, len - pos);
-                pos--; len--;
+                pos--;
+                len--;
                 putchar('\b');
                 redraw_tail(buf, pos, len);
-                putchar(' '); putchar('\b'); // стираем хвостовой символ, оставшийся от старой длинной строки
+                putchar(' ');
+                putchar('\b'); // стираем хвостовой символ, оставшийся от старой длинной строки
                 for (size_t i = pos; i < len; i++) putchar('\b');
                 fflush(stdout);
             }
@@ -93,17 +100,24 @@ char *line_edit_read(const char *prompt)
 
         if ((unsigned char)c < 32) continue; // прочие управляющие символы - вне требуемого подмножества
 
-        if (len + 1 >= cap) { cap *= 2; buf = realloc(buf, cap); } // печатаемый символ - вставляем под курсор
+        if (len + 1 >= cap) {
+            cap *= 2;
+            buf = realloc(buf, cap);
+        } // печатаемый символ - вставляем под курсор
         memmove(buf + pos + 1, buf + pos, len - pos);
         buf[pos] = c;
-        len++; pos++;
+        len++;
+        pos++;
         putchar(c);
         redraw_tail(buf, pos, len);
     }
 
     tcsetattr(STDIN_FILENO, TCSANOW, &orig); // канонический режим обратно - raw нужен только во время чтения
 
-    if (eof && len == 0) { free(buf); return NULL; }
+    if (eof && len == 0) {
+        free(buf);
+        return NULL;
+    }
     buf[len] = '\0';
     return buf;
 }
